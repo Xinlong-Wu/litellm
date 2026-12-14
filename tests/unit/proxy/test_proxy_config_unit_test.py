@@ -163,7 +163,7 @@ async def test_multiple_includes():
     assert config["litellm_settings"]["callbacks"] == ["prometheus"]
 
 
-def test_add_callbacks_from_db_config():
+def test_add_callbacks_from_db_config(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test that callbacks are added correctly and duplicates are prevented"""
     # Setup
     from litellm.integrations.langfuse.langfuse_prompt_management import (
@@ -172,9 +172,8 @@ def test_add_callbacks_from_db_config():
 
     proxy_config = ProxyConfig()
 
-    # Reset litellm callbacks before test
-    litellm.success_callback = []
-    litellm.failure_callback = []
+    for name in ("success_callback", "failure_callback", "_async_success_callback", "_async_failure_callback"):
+        monkeypatch.setattr(litellm, name, [])
 
     # Test Case 1: Add new callbacks
     config_data = {
@@ -200,11 +199,6 @@ def test_add_callbacks_from_db_config():
     # Verify no duplicates were added
     assert len(litellm.success_callback) == 2
     assert len(litellm.failure_callback) == 1
-
-    # Cleanup
-    litellm.success_callback = []
-    litellm.failure_callback = []
-    litellm._known_custom_logger_compatible_callbacks = []
 
 
 def test_add_callbacks_invalid_input():

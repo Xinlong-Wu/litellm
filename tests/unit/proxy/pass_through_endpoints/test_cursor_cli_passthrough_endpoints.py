@@ -313,9 +313,14 @@ def test_signed_jwt_with_model_permissions_cannot_enter_an_opaque_relay(
         algorithm="RS256",
     )
     upstream: Final = respx_mock.post(f"{_BASE}/{_RUN}").respond(content=b"native-response")
-    response: Final = client.post(
-        f"/cursor-cli/{_RUN}", headers={**_HEADERS, "x-litellm-api-key": token}, content=b"\xff"
-    )
+    handler: Final = proxy_server.JwksHTTPHandler()
+    monkeypatch.setattr(proxy_server, "jwt_http_handler", handler)
+    try:
+        response: Final = client.post(
+            f"/cursor-cli/{_RUN}", headers={**_HEADERS, "x-litellm-api-key": token}, content=b"\xff"
+        )
+    finally:
+        asyncio.run(handler.close())
     assert response.status_code == 403
     assert "virtual key or master key" in response.text
     assert not upstream.called

@@ -23,6 +23,7 @@ from openai.types.responses.response_reasoning_item import Summary
 from pydantic import TypeAdapter
 
 import litellm
+from litellm.caching import InMemoryCache
 from litellm.constants import (
     DEFAULT_REASONING_EFFORT_HIGH_THINKING_BUDGET,
     DEFAULT_REASONING_EFFORT_LOW_THINKING_BUDGET,
@@ -43,6 +44,7 @@ from litellm.llms.anthropic.messages.responses_adapters.transformation import (
     LiteLLMAnthropicToResponsesAPIAdapter,
 )
 from litellm.llms.openai.responses.transformation import OpenAIResponsesAPIConfig
+from litellm.responses.litellm_completion_transformation import transformation
 from litellm.responses.litellm_completion_transformation.transformation import (
     LiteLLMCompletionResponsesConfig,
 )
@@ -3249,7 +3251,8 @@ class TestTranslateChatBridgedResponse:
         ]
         assert result["stop_reason"] == "end_turn"
 
-    def test_tool_call_is_kept(self):
+    def test_tool_call_is_kept(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(transformation, "TOOL_CALLS_CACHE", InMemoryCache())
         response: Final = self._bridged(
             Message(
                 role="assistant",
