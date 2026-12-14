@@ -2770,12 +2770,12 @@ class PrometheusLogger(CustomLogger):
         model_id: str | None = None,
     ):
         from litellm.proxy.common_utils.callback_utils import (
-            get_model_group_from_litellm_kwargs,
+            get_model_group_name_from_litellm_kwargs,
         )
 
         # Set remaining rpm/tpm for API Key + model
         # see parallel_request_limiter.py - variables are set there
-        model_group: Final = get_model_group_from_litellm_kwargs(kwargs)
+        model_group: Final = get_model_group_name_from_litellm_kwargs(kwargs)
         remaining_requests_variable_name: Final = f"litellm-key-remaining-requests-{model_group}"
         remaining_tokens_variable_name: Final = f"litellm-key-remaining-tokens-{model_group}"
         standard_logging_object: Final = kwargs.get("standard_logging_object")

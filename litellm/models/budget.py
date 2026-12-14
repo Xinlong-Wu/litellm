@@ -119,7 +119,7 @@ class LiteLLM_BudgetTable(LiteLLMPydanticObjectBase):
     model_max_budget: dict | None = None
     model_tpm_limit: Mapping[str, int] | None = None
     model_rpm_limit: Mapping[str, int] | None = None
-    model_group_max_budget: Mapping[str, object] | None = None
+    model_group_max_budget: Mapping[str, object] | None = Field(default=None, exclude_if=_is_none)
     budget_duration: str | None = None
     allowed_models: list[str] | None = None  # per-member model scope; empty = inherit team models
     temp_budget_increase: float | None = None

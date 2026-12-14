@@ -31,10 +31,9 @@ from litellm.integrations.otel.model.config import (
 )
 from litellm.litellm_core_utils.core_helpers import (
     as_str_mapping,
+    get_metadata_variable_name_from_kwargs,
     get_or_create_metadata_bucket,
-)
-from litellm.litellm_core_utils.core_helpers import (
-    get_metadata_variable_name_from_kwargs as _get_metadata_variable_name_from_kwargs,
+    require_get,
 )
 from litellm.litellm_core_utils.credential_accessor import CredentialAccessor
 from litellm.litellm_core_utils.sensitive_data_masker import SensitiveDataMasker
@@ -90,9 +89,6 @@ class GuardrailScanMetadata(TypedDict):
 
 if TYPE_CHECKING:
     from litellm.litellm_core_utils.litellm_logging import Logging as LiteLLMLogging
-
-
-get_metadata_variable_name_from_kwargs: Final = _get_metadata_variable_name_from_kwargs
 
 
 @dataclass(frozen=True, slots=True)
@@ -477,7 +473,14 @@ def initialize_callbacks_on_proxy(
     verbose_proxy_logger.debug("%s Initialized Callbacks - %s %s", blue_color_code, litellm.callbacks, reset_color_code)
 
 
-def get_model_group_from_litellm_kwargs(kwargs: dict[str, object]) -> str | None:
+def get_model_group_from_litellm_kwargs(kwargs: Mapping[str, object]) -> object:
+    """Capacity logging distinguishes non-string group values from a missing group."""
+    params: Final = require_get(kwargs.get("litellm_params") or {})
+    metadata: Final = require_get(params.get(get_metadata_variable_name_from_kwargs(kwargs)) or {})
+    return metadata.get("model_group")
+
+
+def get_model_group_name_from_litellm_kwargs(kwargs: Mapping[str, object]) -> str | None:
     return get_model_group_from_request_data(as_str_mapping(kwargs.get("litellm_params")) or {})
 
 

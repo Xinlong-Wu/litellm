@@ -804,12 +804,10 @@ def model_group(args: HookArgs) -> object:
 def _handler_model_group(request: Mapping[str, object] | None) -> tuple[object, Exception | None]:
     if request is None:
         return None, None
-    from litellm.proxy.common_utils.callback_utils import (
-        get_model_group_from_litellm_kwargs,  # pyright: ignore[reportUnknownVariableType]  # the helper takes an untyped dict
-    )
+    from litellm.proxy.common_utils.callback_utils import get_model_group_from_litellm_kwargs
 
     try:
-        return get_model_group_from_litellm_kwargs(request), None  # pyright: ignore[reportArgumentType]  # the logging handlers pass model_call_details
+        return get_model_group_from_litellm_kwargs(request), None
     except Exception as error:  # noqa: BLE001  # the port reproduces what the logging handlers do when the helper raises
         return None, error
 

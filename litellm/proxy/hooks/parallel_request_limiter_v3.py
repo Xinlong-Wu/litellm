@@ -79,7 +79,7 @@ from litellm.proxy.auth.auth_utils import (
     get_model_rate_limit_from_metadata,
     team_models_counting_cached_tokens,
 )
-from litellm.proxy.common_utils.callback_utils import get_model_group_from_litellm_kwargs
+from litellm.proxy.common_utils.callback_utils import get_model_group_name_from_litellm_kwargs
 from litellm.proxy.common_utils.proxy_rate_limit_error import (
     ProxyRateLimitError,
     map_v3_rate_limit_type,
@@ -2655,7 +2655,7 @@ def _settlement_resolved(
         as_str_mapping((as_str_mapping(kwargs.get("standard_logging_object")) or empty).get("metadata")) or empty
     )
     team_id: Final = logging_metadata.get("user_api_key_team_id")
-    served_model: Final = rate_limited_model(limiter, get_model_group_from_litellm_kwargs(dict(kwargs)))
+    served_model: Final = rate_limited_model(limiter, get_model_group_name_from_litellm_kwargs(kwargs))
     reserved: Final = None if native_state is None else limiter.native_companion.reserved_model(native_state)
     reserved_model: Final = None if reserved is None else RateLimitedModel(requested=reserved[0], group=reserved[1])
     return {

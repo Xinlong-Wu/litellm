@@ -2249,7 +2249,7 @@ class TestRunAgent:
         )
         assert ("hooks.Stop=lite" in launched["args"]) is not subscription
 
-    def test_subscription_launch_probes_with_the_header_and_exports_it(self):
+    def test_subscription_launch_probes_with_the_header_and_exports_it(self, tmp_path: Path):
         probed = []
         launched = {}
         run_agent(
@@ -2257,7 +2257,7 @@ class TestRunAgent:
             "sk-key",
             ["claude"],
             subscription=True,
-            base_env={"ANTHROPIC_AUTH_TOKEN": "stale"},
+            base_env={"ANTHROPIC_AUTH_TOKEN": "stale", "CLAUDE_CONFIG_DIR": str(tmp_path / ".claude")},
             which=lambda name: "/usr/local/bin/claude",
             verify=lambda *a: probed.append(("bearer", a)),
             verify_subscription=lambda *a: probed.append(("header", a)),
