@@ -19112,6 +19112,7 @@ export interface paths {
          *     - team_member_budget_duration: Optional[str] - The duration of the budget for the team member. Doc [here](https://docs.litellm.ai/docs/proxy/team_budgets)
          *     - team_member_rollover_max_budget: Optional[float] - Cap in USD for each member's base budget plus carried allowance. Requires a member reset period and must exceed the base member budget.
          *     - team_member_model_max_budget: Optional[dict] - Per-model budgets shared by team members without an override.
+         *     - team_member_model_group_max_budget: Optional[dict] - Access-group budgets shared by team members without an override.
          *     - team_member_rpm_limit: Optional[int] - The RPM (Requests Per Minute) limit for individual team members.
          *     - team_member_tpm_limit: Optional[int] - The TPM (Tokens Per Minute) limit for individual team members.
          *     - team_member_key_duration: Optional[str] - The duration for a team member's key. e.g. "1d", "1w", "1mo"
@@ -19343,6 +19344,7 @@ export interface paths {
          *     - team_member_budget_duration: Optional[str] - The duration of the budget for the team member. Doc [here](https://docs.litellm.ai/docs/proxy/team_budgets)
          *     - team_member_rollover_max_budget: Optional[float] - Cap in USD for each member's base budget plus carried allowance. Requires a member reset period and must exceed the base member budget. Set to null to disable rollover on the team default.
          *     - team_member_model_max_budget: Optional[dict] - Per-model budgets shared by team members without an override.
+         *     - team_member_model_group_max_budget: Optional[dict] - Access-group budgets shared by team members without an override.
          *     - team_member_rpm_limit: Optional[int] - The RPM (Requests Per Minute) limit for individual team members.
          *     - team_member_tpm_limit: Optional[int] - The TPM (Tokens Per Minute) limit for individual team members.
          *     - team_member_key_duration: Optional[str] - The duration for a team member's key. e.g. "1d", "1w", "1mo"
@@ -30981,6 +30983,13 @@ export interface components {
              */
             max_parallel_requests?: number | null;
             /**
+             * Model Group Max Budget
+             * @description Max budget for each access group / model group (e.g. {'premium-models': {'max_budget': 50, 'budget_duration': '30d'}}). Spend across every model in the access group accrues to one cap.
+             */
+            model_group_max_budget?: {
+                [key: string]: components["schemas"]["BudgetConfig"];
+            } | null;
+            /**
              * Model Max Budget
              * @description Max budget for each model (e.g. {'gpt-4o': {'max_budget': '0.0000001', 'budget_duration': '1d', 'tpm_limit': 1000, 'rpm_limit': 1000}})
              */
@@ -31100,6 +31109,10 @@ export interface components {
              */
             metadata: {
                 [key: string]: unknown;
+            } | null;
+            /** Model Group Max Budget */
+            model_group_max_budget?: {
+                [key: string]: components["schemas"]["BudgetConfig"];
             } | null;
             /**
              * Model Max Budget
@@ -38080,6 +38093,10 @@ export interface components {
             max_budget?: number | null;
             /** Max Parallel Requests */
             max_parallel_requests?: number | null;
+            /** Model Group Max Budget */
+            model_group_max_budget?: {
+                [key: string]: unknown;
+            } | null;
             /** Model Max Budget */
             model_max_budget?: {
                 [key: string]: unknown;
@@ -38129,6 +38146,10 @@ export interface components {
             max_budget?: number | null;
             /** Max Parallel Requests */
             max_parallel_requests?: number | null;
+            /** Model Group Max Budget */
+            model_group_max_budget?: {
+                [key: string]: unknown;
+            } | null;
             /** Model Max Budget */
             model_max_budget?: {
                 [key: string]: unknown;
@@ -40040,6 +40061,10 @@ export interface components {
             metadata?: {
                 [key: string]: unknown;
             } | null;
+            /** Model Group Max Budget */
+            model_group_max_budget?: {
+                [key: string]: unknown;
+            } | null;
             /**
              * Model Max Budget
              * @default {}
@@ -40143,6 +40168,10 @@ export interface components {
             max_parallel_requests?: number | null;
             /** Metadata */
             metadata?: {
+                [key: string]: unknown;
+            } | null;
+            /** Model Group Max Budget */
+            model_group_max_budget?: {
                 [key: string]: unknown;
             } | null;
             /**
@@ -43002,6 +43031,13 @@ export interface components {
              */
             max_parallel_requests?: number | null;
             /**
+             * Model Group Max Budget
+             * @description Max budget for each access group / model group (e.g. {'premium-models': {'max_budget': 50, 'budget_duration': '30d'}}). Spend across every model in the access group accrues to one cap.
+             */
+            model_group_max_budget?: {
+                [key: string]: components["schemas"]["BudgetConfig"];
+            } | null;
+            /**
              * Model Max Budget
              * @description Max budget for each model (e.g. {'gpt-4o': {'max_budget': '0.0000001', 'budget_duration': '1d', 'tpm_limit': 1000, 'rpm_limit': 1000}})
              */
@@ -43234,6 +43270,10 @@ export interface components {
             metadata?: {
                 [key: string]: unknown;
             } | null;
+            /** Model Group Max Budget */
+            model_group_max_budget?: {
+                [key: string]: unknown;
+            } | null;
             /** Model Max Budget */
             model_max_budget?: {
                 [key: string]: unknown;
@@ -43347,6 +43387,10 @@ export interface components {
             max_parallel_requests?: number | null;
             /** Metadata */
             metadata?: {
+                [key: string]: unknown;
+            } | null;
+            /** Model Group Max Budget */
+            model_group_max_budget?: {
                 [key: string]: unknown;
             } | null;
             /** Model Itpm Limit */
@@ -43590,6 +43634,10 @@ export interface components {
             team_member_budget_duration?: string | null;
             /** Team Member Key Duration */
             team_member_key_duration?: string | null;
+            /** Team Member Model Group Max Budget */
+            team_member_model_group_max_budget?: {
+                [key: string]: components["schemas"]["BudgetConfig"];
+            } | null;
             /** Team Member Model Max Budget */
             team_member_model_max_budget?: {
                 [key: string]: components["schemas"]["BudgetConfig"];
@@ -43667,6 +43715,10 @@ export interface components {
              */
             metadata: {
                 [key: string]: unknown;
+            } | null;
+            /** Model Group Max Budget */
+            model_group_max_budget?: {
+                [key: string]: components["schemas"]["BudgetConfig"];
             } | null;
             /**
              * Model Max Budget
@@ -43844,6 +43896,10 @@ export interface components {
              * @default {}
              */
             metadata: {
+                [key: string]: unknown;
+            } | null;
+            /** Model Group Max Budget */
+            model_group_max_budget?: {
                 [key: string]: unknown;
             } | null;
             /** Model Max Budget */
@@ -45181,6 +45237,10 @@ export interface components {
             team_member_budget_duration?: string | null;
             /** Team Member Key Duration */
             team_member_key_duration?: string | null;
+            /** Team Member Model Group Max Budget */
+            team_member_model_group_max_budget?: {
+                [key: string]: components["schemas"]["BudgetConfig"];
+            } | null;
             /** Team Member Model Max Budget */
             team_member_model_max_budget?: {
                 [key: string]: components["schemas"]["BudgetConfig"];
@@ -54501,6 +54561,10 @@ export interface components {
             metadata?: {
                 [key: string]: unknown;
             } | null;
+            /** Model Group Max Budget */
+            model_group_max_budget?: {
+                [key: string]: unknown;
+            } | null;
             /** Model Itpm Limit */
             model_itpm_limit?: {
                 [key: string]: number;
@@ -54779,6 +54843,10 @@ export interface components {
             team_member_budget_duration?: string | null;
             /** Team Member Key Duration */
             team_member_key_duration?: string | null;
+            /** Team Member Model Group Max Budget */
+            team_member_model_group_max_budget?: {
+                [key: string]: components["schemas"]["BudgetConfig"];
+            } | null;
             /** Team Member Model Max Budget */
             team_member_model_max_budget?: {
                 [key: string]: components["schemas"]["BudgetConfig"];
@@ -54859,6 +54927,10 @@ export interface components {
             /** Metadata */
             metadata?: {
                 [key: string]: unknown;
+            } | null;
+            /** Model Group Max Budget */
+            model_group_max_budget?: {
+                [key: string]: components["schemas"]["BudgetConfig"];
             } | null;
             /**
              * Model Max Budget
@@ -54967,6 +55039,10 @@ export interface components {
             /** Metadata */
             metadata?: {
                 [key: string]: unknown;
+            } | null;
+            /** Model Group Max Budget */
+            model_group_max_budget?: {
+                [key: string]: components["schemas"]["BudgetConfig"];
             } | null;
             /**
              * Model Max Budget
@@ -55793,6 +55869,10 @@ export interface components {
             max_budget?: number | null;
             /** Metadata */
             metadata?: {
+                [key: string]: unknown;
+            } | null;
+            /** Model Group Max Budget */
+            model_group_max_budget?: {
                 [key: string]: unknown;
             } | null;
             /** Model Max Budget */

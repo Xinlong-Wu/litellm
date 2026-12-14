@@ -3311,6 +3311,25 @@
       "allProxyModels": "All Proxy Models",
       "allProviderModels": "All {{provider}} models"
     },
+    "modelGroupBudgetEditor": {
+      "user": "Model Group Budgets",
+      "userHint": "Optional. Cap this user's spend, TPM, or RPM per access group. Usage across every model in an access group shares one limit.",
+      "team": "Default Model Group Budgets",
+      "teamHint": "Each member shares one spend, TPM, or RPM limit across all models in an access group.",
+      "empty": "No model group budgets set.",
+      "group": "Access group",
+      "noGroups": "No access groups",
+      "budget": "Max budget (USD)",
+      "budgetRow": "Max budget {{row}}",
+      "durationRow": "Budget duration {{row}}",
+      "window": "Reset window",
+      "tpm": "TPM limit",
+      "tpmRow": "TPM limit {{row}}",
+      "rpm": "RPM limit",
+      "rpmRow": "RPM limit {{row}}",
+      "remove": "Remove model group budget {{row}}",
+      "add": "Add model group budget"
+    },
     "modelMaxBudgetEditor": {
       "periods": {
         "hourly": "Hourly",

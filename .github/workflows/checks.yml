@@ -12,8 +12,29 @@ on:
 permissions:
   contents: read
 
+env:
+  LITELLM_LOCAL_MODEL_COST_MAP: "True"
+
 jobs:
+  rust-bridge:
+    name: Rust bridge
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      artifact: ${{ steps.bridge.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - id: bridge
+        uses: ./.github/actions/build-rust-bridge
+        with:
+          gateway: "true"
+          save-cache: "true"
+
   compile-and-import:
+    needs: rust-bridge
     name: Compile and Import Safety
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -38,8 +59,16 @@ jobs:
           version: "0.10.9"
           enable-cache: true
 
+      - name: Download Rust bridge
+        uses: ./.github/actions/rust-bridge
+        with:
+          artifact: ${{ needs.rust-bridge.outputs.artifact }}
+
       - name: Install dependencies
-        run: uv sync --frozen
+        run: |
+          .github/scripts/uv_sync_with_retries.sh --frozen --no-install-project --no-install-package litellm-proxy
+          uv pip install --no-deps --python .venv/bin/python rust-bridge-dist/*.whl
+          cp rust-bridge-dist/litellm/rust_bridge/_native.abi3.so litellm/rust_bridge/
 
       - name: Compile every module
         run: uv run --no-sync python -m compileall -q litellm
@@ -73,12 +102,13 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --frozen
+        run: uv sync --frozen --no-install-workspace
 
       - name: Ruff check
         run: cd litellm && uv run --no-sync ruff check .
 
   unit-tests:
+    needs: rust-bridge
     name: Unit Tests (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -156,14 +186,21 @@ jobs:
           version: "0.10.9"
           enable-cache: true
 
-      - name: Install test dependencies
+      - name: Download Rust bridge
+        uses: ./.github/actions/rust-bridge
+        with:
+          artifact: ${{ needs.rust-bridge.outputs.artifact }}
+
+      - name: Install dependencies
         run: |
-          uv sync --frozen --all-groups --all-extras
+          .github/scripts/uv_sync_with_retries.sh --frozen --all-groups --all-extras --no-install-project --no-install-package litellm-proxy
+          uv pip install --no-deps --python .venv/bin/python rust-bridge-dist/*.whl
+          cp rust-bridge-dist/litellm/rust_bridge/_native.abi3.so litellm/rust_bridge/
           uv run --no-sync prisma generate --schema litellm/proxy/schema.prisma
 
       - name: Build Admin UI
         if: matrix.name == 'proxy-server' || matrix.name == 'proxy-infra'
-        run: bash docker/build_admin_ui.sh
+        run: bash litellm/deploy/docker/build_admin_ui.sh
 
       - name: Run unit tests
         run: |

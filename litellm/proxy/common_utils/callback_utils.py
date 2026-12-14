@@ -30,8 +30,11 @@ from litellm.integrations.otel.model.config import (
     parse_background_service_spans_setting,
 )
 from litellm.litellm_core_utils.core_helpers import (
-    get_metadata_variable_name_from_kwargs,
+    as_str_mapping,
     get_or_create_metadata_bucket,
+)
+from litellm.litellm_core_utils.core_helpers import (
+    get_metadata_variable_name_from_kwargs as _get_metadata_variable_name_from_kwargs,
 )
 from litellm.litellm_core_utils.credential_accessor import CredentialAccessor
 from litellm.litellm_core_utils.sensitive_data_masker import SensitiveDataMasker
@@ -87,6 +90,9 @@ class GuardrailScanMetadata(TypedDict):
 
 if TYPE_CHECKING:
     from litellm.litellm_core_utils.litellm_logging import Logging as LiteLLMLogging
+
+
+get_metadata_variable_name_from_kwargs: Final = _get_metadata_variable_name_from_kwargs
 
 
 @dataclass(frozen=True, slots=True)
@@ -471,48 +477,38 @@ def initialize_callbacks_on_proxy(
     verbose_proxy_logger.debug("%s Initialized Callbacks - %s %s", blue_color_code, litellm.callbacks, reset_color_code)
 
 
-def get_model_group_from_litellm_kwargs(kwargs: dict) -> str | None:
-    _litellm_params: Final = kwargs.get("litellm_params", None) or {}
-    _metadata: Final = _litellm_params.get(get_metadata_variable_name_from_kwargs(kwargs)) or {}
-    _model_group: Final = _metadata.get("model_group", None)
-    if _model_group is not None:
-        return _model_group
+def get_model_group_from_litellm_kwargs(kwargs: dict[str, object]) -> str | None:
+    return get_model_group_from_request_data(as_str_mapping(kwargs.get("litellm_params")) or {})
 
+
+def _metadata_buckets(data: Mapping[str, object]) -> tuple[Mapping[str, object], ...]:
+    return tuple(
+        bucket for key in ("litellm_metadata", "metadata") if (bucket := as_str_mapping(data.get(key))) is not None
+    )
+
+
+def get_model_group_from_request_data(data: Mapping[str, object]) -> str | None:
+    for bucket in _metadata_buckets(data):
+        model_group = bucket.get("model_group")
+        if isinstance(model_group, str):
+            return model_group
     return None
 
 
-def get_model_group_from_request_data(data: dict) -> str | None:
-    _metadata: Final = data.get("metadata", None) or {}
-    _model_group: Final = _metadata.get("model_group", None)
-    return _model_group if isinstance(_model_group, str) else None
-
-
-def get_remaining_tokens_and_requests_from_request_data(data: dict) -> dict[str, str]:
-    """
-    Helper function to return x-litellm-key-remaining-tokens-{model_group} and x-litellm-key-remaining-requests-{model_group}
-
-    Returns {} when api_key + model rpm/tpm limit is not set
-
-    """
-    headers: Final = {}
-    _metadata: Final = data.get("metadata", None) or {}
+def get_remaining_tokens_and_requests_from_request_data(data: Mapping[str, object]) -> dict[str, str | float]:
+    """Read the remaining quota headers, preferring the proxy's internal metadata."""
     model_group: Final = get_model_group_from_request_data(data)
+    if model_group is None:
+        return {}
 
-    # The h11 package considers "/" or ":" invalid and raise a LocalProtocolError
-    h11_model_group_name: Final = model_group.replace("/", "-").replace(":", "-") if model_group else None
-
-    # Remaining Requests
-    remaining_requests_variable_name: Final = f"litellm-key-remaining-requests-{model_group}"
-    remaining_requests: Final = _metadata.get(remaining_requests_variable_name, None)
-    if remaining_requests:
-        headers[f"x-litellm-key-remaining-requests-{h11_model_group_name}"] = remaining_requests
-
-    # Remaining Tokens
-    remaining_tokens_variable_name: Final = f"litellm-key-remaining-tokens-{model_group}"
-    remaining_tokens: Final = _metadata.get(remaining_tokens_variable_name, None)
-    if remaining_tokens:
-        headers[f"x-litellm-key-remaining-tokens-{h11_model_group_name}"] = remaining_tokens
-
+    h11_model_group_name: Final = model_group.replace("/", "-").replace(":", "-")
+    metadata_buckets: Final = _metadata_buckets(data)
+    headers: Final[dict[str, str | float]] = {}  # mutable-ok: accumulate optional response headers
+    for unit in ("requests", "tokens"):
+        key = f"litellm-key-remaining-{unit}-{model_group}"
+        remaining = next((bucket[key] for bucket in metadata_buckets if key in bucket), None)
+        if isinstance(remaining, (int, float, str)):
+            headers[f"x-litellm-key-remaining-{unit}-{h11_model_group_name}"] = remaining
     return headers
 
 

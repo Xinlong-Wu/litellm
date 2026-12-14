@@ -40,6 +40,7 @@ model LiteLLM_BudgetTable {
   model_max_budget Json?
   model_tpm_limit Json?
   model_rpm_limit Json?
+  model_group_max_budget Json?
   budget_duration String?
   budget_limits Json?
   cap_policy String?
@@ -526,6 +527,7 @@ model LiteLLM_UserTable {
     policies         String[] @default([])
     model_spend      Json @default("{}")
     model_max_budget Json @default("{}")
+    model_group_max_budget Json @default("{}")
     created_at      DateTime?               @default(now()) @map("created_at")
     updated_at      DateTime?               @default(now()) @updatedAt @map("updated_at")
 

@@ -39,6 +39,10 @@ COPY litellm/ui/litellm-dashboard/package.json litellm/ui/litellm-dashboard/pack
 RUN --mount=type=cache,target=/root/.npm npm ci --prefer-offline
 
 COPY litellm/ui/litellm-dashboard/ ./
+RUN --mount=type=bind,source=litellm/enterprise,target=/enterprise \
+    if [ -f /enterprise/enterprise_ui/enterprise_colors.json ]; then \
+        cp /enterprise/enterprise_ui/enterprise_colors.json ui_colors.json; \
+    fi
 RUN npm run build
 
 FROM $LITELLM_BUILD_IMAGE AS builder
@@ -99,8 +103,6 @@ COPY . .
 
 RUN rm -rf litellm/proxy/_experimental/out
 COPY --from=ui-builder /ui/out/. litellm/proxy/_experimental/out/
-
-RUN sed -i 's/\r$//' litellm/deploy/docker/build_admin_ui.sh && chmod +x litellm/deploy/docker/build_admin_ui.sh && ./litellm/deploy/docker/build_admin_ui.sh
 
 ENV AWS_LC_FIPS_SYS_CC=clang
 ARG MATURIN_PEP517_ARGS="--features fips"

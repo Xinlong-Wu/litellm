@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { z } from "zod";
 import { availableRoleDisplayLabel, all_admin_roles, isProxyAdminRole } from "@/utils/roles";
 import BudgetDurationDropdown from "@/components/common_components/budget_duration_dropdown";
+import ModelGroupBudgetEditor, { modelGroupBudgetSchema } from "@/components/common_components/ModelGroupBudgetEditor";
 import { ModelMaxBudget, ModelMaxBudgetField } from "@/components/key_team_helpers/ModelMaxBudgetEditor";
 import { modelMaxBudgetUpdate } from "@/components/key_team_helpers/modelMaxBudgetPayload";
 import { useSeededState } from "@/components/key_team_helpers/useSeededState";
@@ -68,6 +69,7 @@ const userEditShape = (t: TFunction) => ({
   models: z.array(z.string()),
   budget_duration: z.string().nullish(),
   rollover_max_budget: z.union([z.string(), z.number()]).nullish(),
+  model_group_max_budget: modelGroupBudgetSchema.optional(),
   metadata: z.string().nullish(),
   tpm_limit: rateLimitField(t),
   rpm_limit: rateLimitField(t),
@@ -107,24 +109,26 @@ const toFormValues = (
   isBulkEdit: boolean,
   canEditPermissions: boolean,
 ): UserEditFormInput => {
-  const maxBudget = userData.user_info?.max_budget;
+  const info = userData.user_info ?? {};
+  const maxBudget = info.max_budget;
   const isUnlimited = maxBudget === null || maxBudget === undefined;
   return {
     ...(isBulkEdit
       ? {}
       : {
           user_id: userData.user_id,
-          user_email: userData.user_info?.user_email,
-          tpm_limit: userData.user_info?.tpm_limit ?? "",
-          rpm_limit: userData.user_info?.rpm_limit ?? "",
+          model_group_max_budget: info.model_group_max_budget ?? {},
+          user_email: info.user_email,
+          tpm_limit: info.tpm_limit ?? "",
+          rpm_limit: info.rpm_limit ?? "",
         }),
-    user_alias: userData.user_info?.user_alias,
-    user_role: userData.user_info?.user_role,
-    models: userData.user_info?.models || [],
+    user_alias: info.user_alias,
+    user_role: info.user_role,
+    models: info.models || [],
     max_budget: isUnlimited ? "" : maxBudget,
-    budget_duration: userData.user_info?.budget_duration,
-    rollover_max_budget: userData.user_info?.rollover_max_budget,
-    metadata: userData.user_info?.metadata ? JSON.stringify(userData.user_info.metadata, null, 2) : undefined,
+    budget_duration: info.budget_duration,
+    rollover_max_budget: info.rollover_max_budget,
+    metadata: info.metadata ? JSON.stringify(info.metadata, null, 2) : undefined,
     ...(canEditPermissions ? buildPermissionFieldValues(objectPermission) : {}),
   };
 };
@@ -201,7 +205,13 @@ export function UserEditView({
       return;
     }
 
-    const { tpm_limit: tpmLimitInput, rpm_limit: rpmLimitInput, rollover_max_budget, ...formValues } = values;
+    const {
+      tpm_limit: tpmLimitInput,
+      rpm_limit: rpmLimitInput,
+      rollover_max_budget,
+      model_group_max_budget,
+      ...formValues
+    } = values;
     const rolloverCap = isBlank(rollover_max_budget) ? null : Number(rollover_max_budget);
     const modelBudgets = modelMaxBudgetUpdate(modelMaxBudget, userData.user_info?.model_max_budget);
     const tpmLimit = changedLimit(tpmLimitInput, userData.user_info?.tpm_limit);
@@ -210,6 +220,7 @@ export function UserEditView({
       ...formValues,
       ...("metadata" in values ? { metadata: metadata.value } : {}),
       ...(modelBudgets !== undefined && { model_max_budget: modelBudgets }),
+      ...(form.getFieldState("model_group_max_budget").isDirty && { model_group_max_budget }),
       ...(tpmLimit !== undefined && { tpm_limit: tpmLimit }),
       ...(rpmLimit !== undefined && { rpm_limit: rpmLimit }),
       ...(form.getFieldState("rollover_max_budget").isDirty && { rollover_max_budget: rolloverCap }),
@@ -405,15 +416,27 @@ export function UserEditView({
           {/* Bulk edit forwards a fixed field list and has no single stored budget to
               diff against, so the editor would silently discard whatever was typed. */}
           {!isBulkEdit && (
-            <ModelMaxBudgetField
-              key={userData.user_id}
-              premiumUser={premiumUser}
-              value={modelMaxBudget}
-              onChange={setModelMaxBudget}
-              availableModels={userModels}
-              usage={userData.user_info?.model_max_budget_usage}
-              hint={t("users.editView.fields.modelMaxBudgetHint")}
-            />
+            <>
+              <ModelMaxBudgetField
+                key={userData.user_id}
+                premiumUser={premiumUser}
+                value={modelMaxBudget}
+                onChange={setModelMaxBudget}
+                availableModels={userModels}
+                usage={userData.user_info?.model_max_budget_usage}
+                hint={t("users.editView.fields.modelMaxBudgetHint")}
+              />
+              <FormField
+                control={form.control}
+                name="model_group_max_budget"
+                label={labelWithHint(
+                  t("keyTeamHelpers.modelGroupBudgetEditor.user"),
+                  t("keyTeamHelpers.modelGroupBudgetEditor.userHint"),
+                )}
+              >
+                {({ value, onChange }) => <ModelGroupBudgetEditor value={value} onChange={onChange} />}
+              </FormField>
+            </>
           )}
 
           <FormField control={form.control} name="metadata" label={t("users.editView.fields.metadata")}>

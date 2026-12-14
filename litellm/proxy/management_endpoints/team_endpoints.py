@@ -748,6 +748,7 @@ class TeamMemberBudgetHandler:
         team_member_budget_duration: str | None = None,
         team_member_rollover_max_budget: float | None = None,
         team_member_model_max_budget: GenericBudgetConfigType | None = None,
+        team_member_model_group_max_budget: GenericBudgetConfigType | None = None,
     ) -> bool:
         """Check if any team member limits are provided"""
         return any(
@@ -758,6 +759,7 @@ class TeamMemberBudgetHandler:
                 team_member_budget_duration is not None,
                 team_member_rollover_max_budget is not None,
                 team_member_model_max_budget is not None,
+                team_member_model_group_max_budget is not None,
             ]
         )
 
@@ -786,6 +788,7 @@ class TeamMemberBudgetHandler:
         team_member_budget_duration: str | None = None,
         team_member_rollover_max_budget: float | None = None,
         team_member_model_max_budget: GenericBudgetConfigType | None = None,
+        team_member_model_group_max_budget: GenericBudgetConfigType | None = None,
         user_api_key_cache: UserApiKeyCache | None = None,
         explicitly_set_fields: AbstractSet[str] = frozenset(),
         transaction: TransactionDatabase | None = None,
@@ -822,6 +825,7 @@ class TeamMemberBudgetHandler:
                             ("rpm_limit", team_member_rpm_limit),
                             ("tpm_limit", team_member_tpm_limit),
                             ("model_max_budget", team_member_model_max_budget),
+                            ("model_group_max_budget", team_member_model_group_max_budget),
                         )
                         if value is not None
                     },
@@ -861,6 +865,7 @@ class TeamMemberBudgetHandler:
         tpm_limit: int | None = None,
         budget_duration: str | None = None,
         model_max_budget: GenericBudgetConfigType | None = None,
+        model_group_max_budget: GenericBudgetConfigType | None = None,
     ) -> TeamMemberBudgetWrite:
         empty_model_budget: Final[Mapping[str, BudgetConfig]] = MappingProxyType({})
         candidates: Final[tuple[tuple[str, object, bool], ...]] = (
@@ -880,6 +885,11 @@ class TeamMemberBudgetHandler:
                 empty_model_budget if model_max_budget is None else model_max_budget,
                 model_max_budget is not None or "team_member_model_max_budget" in fields,
             ),
+            (
+                "model_group_max_budget",
+                empty_model_budget if model_group_max_budget is None else model_group_max_budget,
+                model_group_max_budget is not None or "team_member_model_group_max_budget" in fields,
+            ),
         )
         return TeamMemberBudgetWrite.model_validate({name: value for name, value, include in candidates if include})
 
@@ -894,6 +904,7 @@ class TeamMemberBudgetHandler:
         team_member_budget_duration: str | None = None,
         team_member_rollover_max_budget: float | None = None,
         team_member_model_max_budget: GenericBudgetConfigType | None = None,
+        team_member_model_group_max_budget: GenericBudgetConfigType | None = None,
         user_api_key_cache: UserApiKeyCache | None = None,
         explicitly_set_fields: AbstractSet[str] = frozenset(),
     ) -> dict:
@@ -920,6 +931,7 @@ class TeamMemberBudgetHandler:
                 tpm_limit=team_member_tpm_limit,
                 budget_duration=team_member_budget_duration,
                 model_max_budget=team_member_model_max_budget,
+                model_group_max_budget=team_member_model_group_max_budget,
             )
             budget_row: Final = await _as_budget_write(update_budget)(
                 budget_obj=budget_request,
@@ -951,6 +963,7 @@ class TeamMemberBudgetHandler:
                 team_member_budget_duration=team_member_budget_duration,
                 team_member_rollover_max_budget=team_member_rollover_max_budget,
                 team_member_model_max_budget=team_member_model_max_budget,
+                team_member_model_group_max_budget=team_member_model_group_max_budget,
                 user_api_key_cache=user_api_key_cache,
                 explicitly_set_fields=explicitly_set_fields,
             )
@@ -966,7 +979,11 @@ class TeamMemberBudgetHandler:
         data_dict.pop("team_member_budget_duration", None)
         data_dict.pop("team_member_rpm_limit", None)
         data_dict.pop("team_member_tpm_limit", None)
-        for field in ("team_member_model_max_budget", "team_member_rollover_max_budget"):
+        for field in (
+            "team_member_model_max_budget",
+            "team_member_model_group_max_budget",
+            "team_member_rollover_max_budget",
+        ):
             data_dict.pop(field, None)  # pyright: ignore[reportUnknownMemberType]  # legacy raw dict lacks key typing
 
     _clean_team_member_fields = clean_team_member_fields
@@ -1842,6 +1859,7 @@ async def new_team(
     - team_member_budget_duration: Optional[str] - The duration of the budget for the team member. Doc [here](https://docs.litellm.ai/docs/proxy/team_budgets)
     - team_member_rollover_max_budget: Optional[float] - Cap in USD for each member's base budget plus carried allowance. Requires a member reset period and must exceed the base member budget.
     - team_member_model_max_budget: Optional[dict] - Per-model budgets shared by team members without an override.
+    - team_member_model_group_max_budget: Optional[dict] - Access-group budgets shared by team members without an override.
     - team_member_rpm_limit: Optional[int] - The RPM (Requests Per Minute) limit for individual team members.
     - team_member_tpm_limit: Optional[int] - The TPM (Tokens Per Minute) limit for individual team members.
     - team_member_key_duration: Optional[str] - The duration for a team member's key. e.g. "1d", "1w", "1mo"
@@ -2166,6 +2184,7 @@ async def new_team(
                 team_member_budget_duration=data.team_member_budget_duration,
                 team_member_rollover_max_budget=data.team_member_rollover_max_budget,
                 team_member_model_max_budget=data.team_member_model_max_budget,
+                team_member_model_group_max_budget=data.team_member_model_group_max_budget,
             )
             if created_member_budget:
                 data_json = await TeamMemberBudgetHandler.create_team_member_budget_table(
@@ -2178,6 +2197,7 @@ async def new_team(
                     team_member_budget_duration=data.team_member_budget_duration,
                     team_member_rollover_max_budget=data.team_member_rollover_max_budget,
                     team_member_model_max_budget=data.team_member_model_max_budget,
+                    team_member_model_group_max_budget=data.team_member_model_group_max_budget,
                     user_api_key_cache=user_api_key_cache,
                     explicitly_set_fields=data.model_fields_set,
                     transaction=edit,
@@ -2681,6 +2701,7 @@ async def update_team(
     - team_member_budget_duration: Optional[str] - The duration of the budget for the team member. Doc [here](https://docs.litellm.ai/docs/proxy/team_budgets)
     - team_member_rollover_max_budget: Optional[float] - Cap in USD for each member's base budget plus carried allowance. Requires a member reset period and must exceed the base member budget. Set to null to disable rollover on the team default.
     - team_member_model_max_budget: Optional[dict] - Per-model budgets shared by team members without an override.
+    - team_member_model_group_max_budget: Optional[dict] - Access-group budgets shared by team members without an override.
     - team_member_rpm_limit: Optional[int] - The RPM (Requests Per Minute) limit for individual team members.
     - team_member_tpm_limit: Optional[int] - The TPM (Tokens Per Minute) limit for individual team members.
     - team_member_key_duration: Optional[str] - The duration for a team member's key. e.g. "1d", "1w", "1mo"
@@ -3037,6 +3058,7 @@ async def update_team(
                 "team_member_budget_duration",
                 "team_member_rollover_max_budget",
                 "team_member_model_max_budget",
+                "team_member_model_group_max_budget",
             ]
             if field in updated_kv
         }
@@ -3090,6 +3112,7 @@ async def update_team(
             team_member_budget_duration=data.team_member_budget_duration,
             team_member_rollover_max_budget=data.team_member_rollover_max_budget,
             team_member_model_max_budget=data.team_member_model_max_budget,
+            team_member_model_group_max_budget=data.team_member_model_group_max_budget,
         ):
             updated_kv = await TeamMemberBudgetHandler.upsert_team_member_budget_table(
                 team_table=existing_team_row,
@@ -3101,6 +3124,7 @@ async def update_team(
                 team_member_budget_duration=data.team_member_budget_duration,
                 team_member_rollover_max_budget=data.team_member_rollover_max_budget,
                 team_member_model_max_budget=data.team_member_model_max_budget,
+                team_member_model_group_max_budget=data.team_member_model_group_max_budget,
                 user_api_key_cache=user_api_key_cache,
                 explicitly_set_fields=_team_member_fields_in_request,
             )

@@ -21,6 +21,7 @@ from litellm._internal_context import with_service_target
 from litellm._logging import verbose_proxy_logger
 from litellm.caching.caching import DualCache
 from litellm.cost_calculator import live_delegated_model_costs
+from litellm.exceptions import RateLimitErrorCategory, RateLimitType
 from litellm.integrations.custom_logger import Span
 from litellm.litellm_core_utils.batch_utils import (
     ChargeOnceJob,
@@ -59,6 +60,10 @@ END_USER_SPEND_CACHE_KEY_PREFIX: Final = "end_user_model_spend"
 USER_SPEND_CACHE_KEY_PREFIX: Final = "user_model_spend"
 TEAM_SPEND_CACHE_KEY_PREFIX: Final = "team_model_spend"
 TEAM_MEMBER_SPEND_CACHE_KEY_PREFIX: Final = "team_member_model_spend"
+USER_GROUP_SPEND_CACHE_KEY_PREFIX: Final = "user_model_group_spend"
+TEAM_MEMBER_GROUP_SPEND_CACHE_KEY_PREFIX: Final = "team_member_model_group_spend"
+USER_GROUP_RATE_CACHE_KEY_PREFIX: Final = "user_model_group_rate"
+TEAM_MEMBER_GROUP_RATE_CACHE_KEY_PREFIX: Final = "team_member_model_group_rate"
 
 _SPEND_CACHE_KEY_PREFIXES: Final = MappingProxyType(
     {
@@ -1156,6 +1161,185 @@ class _PROXY_VirtualKeyModelMaxBudgetLimiter(RouterBudgetLimiting):
             ),
         )
 
+    async def is_user_within_model_group_budget(
+        self,
+        user_id: str,
+        user_model_group_max_budget: Mapping[str, object],
+        groups: Sequence[str],
+    ) -> bool:
+        """Check aggregate user spend and rate limits for each matching model group."""
+        await self._is_within_model_group_budget(
+            scope_prefix=USER_GROUP_SPEND_CACHE_KEY_PREFIX,
+            scope_id=user_id,
+            model_group_max_budget=user_model_group_max_budget,
+            groups=groups,
+            error_prefix=f"LiteLLM User={user_id}",
+        )
+        return await self._is_within_model_group_rate_limit(
+            scope_prefix=USER_GROUP_RATE_CACHE_KEY_PREFIX,
+            scope_id=user_id,
+            model_group_max_budget=user_model_group_max_budget,
+            groups=groups,
+            error_prefix=f"LiteLLM User={user_id}",
+        )
+
+    async def is_team_member_within_model_group_budget(
+        self,
+        user_id: str,
+        team_id: str,
+        team_member_model_group_max_budget: Mapping[str, object],
+        groups: Sequence[str],
+    ) -> bool:
+        """Check per-team-member spend and rate limits for matching model groups."""
+        scope_id: Final = f"{user_id}:{team_id}"
+        error_prefix: Final = f"LiteLLM User={user_id} in Team={team_id}"
+        await self._is_within_model_group_budget(
+            scope_prefix=TEAM_MEMBER_GROUP_SPEND_CACHE_KEY_PREFIX,
+            scope_id=scope_id,
+            model_group_max_budget=team_member_model_group_max_budget,
+            groups=groups,
+            error_prefix=error_prefix,
+        )
+        return await self._is_within_model_group_rate_limit(
+            scope_prefix=TEAM_MEMBER_GROUP_RATE_CACHE_KEY_PREFIX,
+            scope_id=scope_id,
+            model_group_max_budget=team_member_model_group_max_budget,
+            groups=groups,
+            error_prefix=error_prefix,
+        )
+
+    async def _is_within_model_group_budget(
+        self,
+        *,
+        scope_prefix: str,
+        scope_id: str,
+        model_group_max_budget: Mapping[str, object],
+        groups: Sequence[str],
+        error_prefix: str,
+    ) -> bool:
+        for group in groups:
+            budget_config = self._group_budget_config(model_group_max_budget, group)
+            if budget_config is None:
+                continue
+            spend_key = f"{scope_prefix}:{scope_id}:{group}:{budget_config.budget_duration}"
+            current_spend = _as_spend(await self._cached_spend(spend_key))
+            if budget_config.max_budget is not None and current_spend > budget_config.max_budget:
+                raise litellm.BudgetExceededError(
+                    message=f"{error_prefix}, exceeded budget for model group={group}",
+                    current_cost=current_spend,
+                    max_budget=budget_config.max_budget,
+                )
+        return True
+
+    @staticmethod
+    def _group_budget_config(model_group_max_budget: Mapping[str, object], group: str) -> BudgetConfig | None:
+        budget_info: Final = model_group_max_budget.get(group)
+        if budget_info is None:
+            return None
+        budget_config: Final = BudgetConfig.model_validate(budget_info)
+        if budget_config.max_budget is None or budget_config.max_budget <= 0 or budget_config.budget_duration is None:
+            return None
+        return budget_config
+
+    async def _increment_model_group_spend(
+        self,
+        *,
+        scope_prefix: str,
+        scope_id: str,
+        model_group_max_budget: Mapping[str, object],
+        groups: Sequence[str],
+        response_cost: float,
+        job: ChargeOnceJob | None = None,
+    ) -> None:
+        for group in groups:
+            budget_config = self._group_budget_config(model_group_max_budget, group)
+            if budget_config is None:
+                continue
+            spend_key = f"{scope_prefix}:{scope_id}:{group}:{budget_config.budget_duration}"
+            start_time_key = f"{scope_prefix}_start_time:{scope_id}:{group}"
+            await self._increment_spend_for_key(
+                budget_config=budget_config,
+                spend_key=spend_key,
+                start_time_key=start_time_key,
+                response_cost=response_cost,
+                job=job,
+            )
+
+    def _current_minute(self) -> str:
+        return datetime.fromtimestamp(self._clock(), timezone.utc).strftime("%Y-%m-%d-%H-%M")
+
+    @staticmethod
+    def _group_rate_config(model_group_max_budget: Mapping[str, object], group: str) -> BudgetConfig | None:
+        budget_info: Final = model_group_max_budget.get(group)
+        if budget_info is None:
+            return None
+        rate_config: Final = BudgetConfig.model_validate(budget_info)
+        has_tpm: Final = rate_config.tpm_limit is not None and rate_config.tpm_limit > 0
+        has_rpm: Final = rate_config.rpm_limit is not None and rate_config.rpm_limit > 0
+        return rate_config if has_tpm or has_rpm else None
+
+    async def _is_within_model_group_rate_limit(
+        self,
+        *,
+        scope_prefix: str,
+        scope_id: str,
+        model_group_max_budget: Mapping[str, object],
+        groups: Sequence[str],
+        error_prefix: str,
+    ) -> bool:
+        minute: Final = self._current_minute()
+        for group in groups:
+            rate_config = self._group_rate_config(model_group_max_budget, group)
+            if rate_config is None:
+                continue
+            tpm_key = f"{scope_prefix}_tpm:{scope_id}:{group}:{minute}"
+            rpm_key = f"{scope_prefix}_rpm:{scope_id}:{group}:{minute}"
+            current_tpm = await self._cached_spend(tpm_key) or 0
+            current_rpm = await self._cached_spend(rpm_key) or 0
+            if rate_config.rpm_limit is not None and current_rpm >= rate_config.rpm_limit:
+                raise litellm.RateLimitError(
+                    message=(
+                        f"{error_prefix}, exceeded RPM limit for model group={group}. "
+                        f"current rpm: {current_rpm}, rpm limit: {rate_config.rpm_limit}"
+                    ),
+                    llm_provider="litellm",
+                    model=group,
+                    category=RateLimitErrorCategory.LITELLM_RATE_LIMIT,
+                    rate_limit_type=RateLimitType.REQUESTS,
+                )
+            if rate_config.tpm_limit is not None and current_tpm >= rate_config.tpm_limit:
+                raise litellm.RateLimitError(
+                    message=(
+                        f"{error_prefix}, exceeded TPM limit for model group={group}. "
+                        f"current tpm: {current_tpm}, tpm limit: {rate_config.tpm_limit}"
+                    ),
+                    llm_provider="litellm",
+                    model=group,
+                    category=RateLimitErrorCategory.LITELLM_RATE_LIMIT,
+                    rate_limit_type=RateLimitType.TOKENS,
+                )
+        return True
+
+    async def _increment_model_group_rate(
+        self,
+        *,
+        scope_prefix: str,
+        scope_id: str,
+        model_group_max_budget: Mapping[str, object],
+        groups: Sequence[str],
+        total_tokens: int,
+    ) -> None:
+        minute: Final = self._current_minute()
+        for group in groups:
+            rate_config = self._group_rate_config(model_group_max_budget, group)
+            if rate_config is None:
+                continue
+            rpm_key = f"{scope_prefix}_rpm:{scope_id}:{group}:{minute}"
+            tpm_key = f"{scope_prefix}_tpm:{scope_id}:{group}:{minute}"
+            await self.dual_cache.async_increment_cache(key=rpm_key, value=1, ttl=60)
+            if total_tokens:
+                await self.dual_cache.async_increment_cache(key=tpm_key, value=total_tokens, ttl=60)
+
     async def _is_entity_within_model_budget(
         self,
         entity_type: Litellm_EntityType,
@@ -1315,13 +1499,17 @@ class _PROXY_VirtualKeyModelMaxBudgetLimiter(RouterBudgetLimiting):
             return
 
         _litellm_params: Final[dict] = kwargs.get("litellm_params", {}) or {}
-        _metadata: Final[dict] = StandardLoggingPayloadSetup.merge_litellm_metadata(
+        _metadata: Final = StandardLoggingPayloadSetup.merge_litellm_metadata(
             _litellm_params  # pyright: ignore[reportUnknownArgumentType]  # callback metadata is partially untyped
         )
         payload_metadata: Final = standard_logging_payload.get("metadata") or {}
+        user_model_group_max_budget: Final = as_str_mapping(_metadata.get("user_api_key_user_model_group_max_budget"))
+        team_member_model_group_max_budget: Final = as_str_mapping(
+            _metadata.get("user_api_key_team_member_model_group_max_budget")
+        )
 
         model: Final = _requested_model_name(
-            metadata=_metadata,  # pyright: ignore[reportUnknownArgumentType]  # callback metadata is partially untyped
+            metadata=_metadata,
             standard_logging_payload=standard_logging_payload,
             kwargs=kwargs,  # pyright: ignore[reportUnknownArgumentType]  # untyped callback kwargs
             response_obj=response_obj,
@@ -1330,7 +1518,7 @@ class _PROXY_VirtualKeyModelMaxBudgetLimiter(RouterBudgetLimiting):
             return
 
         response_cost: Final = cost_left_after_failed_attempts(kwargs, standard_logging_payload.get("response_cost", 0))
-        key_model_max_budget: Final = _metadata.get("user_api_key_model_max_budget")
+        key_model_max_budget: Final = as_str_mapping(_metadata.get("user_api_key_model_max_budget"))
         team_member_user_id: Final = _metadata_string_value(
             payload_metadata,  # pyright: ignore[reportUnknownArgumentType]  # callback metadata is partially untyped
             "user_api_key_user_id",
@@ -1339,10 +1527,7 @@ class _PROXY_VirtualKeyModelMaxBudgetLimiter(RouterBudgetLimiting):
             payload_metadata,  # pyright: ignore[reportUnknownArgumentType]  # callback metadata is partially untyped
             "user_api_key_team_id",
         )
-        team_model_max_budget: Final = _metadata_value(
-            _metadata,  # pyright: ignore[reportUnknownArgumentType]  # callback metadata is partially untyped
-            "user_api_key_team_model_max_budget",
-        )
+        team_model_max_budget: Final = as_str_mapping(_metadata.get("user_api_key_team_model_max_budget"))
         team_member_entity_id: Final = (
             team_member_budget_entity_id(user_id=team_member_user_id, team_id=team_member_team_id)
             if team_member_user_id is not None and team_member_team_id is not None
@@ -1362,12 +1547,10 @@ class _PROXY_VirtualKeyModelMaxBudgetLimiter(RouterBudgetLimiting):
                     team_model_budget_entries(
                         model=model,
                         team_model_max_budget=team_model_max_budget,
-                        key_model_max_budget=(
-                            key_model_max_budget if isinstance(key_model_max_budget, Mapping) else None
-                        ),
+                        key_model_max_budget=key_model_max_budget,
                     )
-                    if isinstance(team_model_max_budget, Mapping)
-                    else team_model_max_budget
+                    if team_model_max_budget is not None
+                    else None
                 ),
             ),
             (
@@ -1383,10 +1566,7 @@ class _PROXY_VirtualKeyModelMaxBudgetLimiter(RouterBudgetLimiting):
             (
                 Litellm_EntityType.TEAM_MEMBER,
                 team_member_entity_id,
-                _metadata_value(
-                    _metadata,  # pyright: ignore[reportUnknownArgumentType]  # callback metadata is partially untyped
-                    "user_api_key_team_member_model_max_budget",
-                ),
+                _metadata.get("user_api_key_team_member_model_max_budget"),
             ),
         )
 
@@ -1396,7 +1576,7 @@ class _PROXY_VirtualKeyModelMaxBudgetLimiter(RouterBudgetLimiting):
                 model,
                 entity_budgets,  # pyright: ignore[reportUnknownArgumentType]  # callback metadata is partially untyped
                 team_model_max_budget,
-                key_model_max_budget,  # pyright: ignore[reportUnknownArgumentType]  # callback metadata is partially untyped
+                key_model_max_budget,
             )
 
         delegated_costs: Final = _live_delegated_costs(
@@ -1427,10 +1607,10 @@ class _PROXY_VirtualKeyModelMaxBudgetLimiter(RouterBudgetLimiting):
 
         resolved_charges: Final = tuple((_counters(budget_names), cost) for budget_names, cost in charges)
         budgeted_charges: Final = tuple(charge for charge in resolved_charges if charge[0])
-        if not budgeted_charges:
+        if not budgeted_charges and not user_model_group_max_budget and not team_member_model_group_max_budget:
             verbose_proxy_logger.debug(
                 "Not running _PROXY_VirtualKeyModelMaxBudgetLimiter.async_log_success_event: "
-                "no key, team, user or end-user model_max_budget covers model=%s",
+                "no key, team, user, end-user or model-group budget covers model=%s",
                 model,
             )
             return
@@ -1447,6 +1627,52 @@ class _PROXY_VirtualKeyModelMaxBudgetLimiter(RouterBudgetLimiting):
                     resolved=resolved,
                     response_cost=cost,
                     job=job,
+                )
+
+        if team_member_user_id and (user_model_group_max_budget or team_member_model_group_max_budget):
+            from litellm.proxy.auth.auth_checks import get_budgeted_groups_for_model
+            from litellm.proxy.proxy_server import llm_router, prisma_client, proxy_logging_obj, user_api_key_cache
+
+            total_tokens: Final = standard_logging_payload.get("total_tokens")
+            group_scopes: Final = (
+                (
+                    team_member_user_id,
+                    user_model_group_max_budget,
+                    USER_GROUP_SPEND_CACHE_KEY_PREFIX,
+                    USER_GROUP_RATE_CACHE_KEY_PREFIX,
+                ),
+                (
+                    f"{team_member_user_id}:{team_member_team_id}" if team_member_team_id else None,
+                    team_member_model_group_max_budget,
+                    TEAM_MEMBER_GROUP_SPEND_CACHE_KEY_PREFIX,
+                    TEAM_MEMBER_GROUP_RATE_CACHE_KEY_PREFIX,
+                ),
+            )
+            for scope_id, group_budget, spend_prefix, rate_prefix in group_scopes:
+                if not scope_id or not group_budget:
+                    continue
+                groups = await get_budgeted_groups_for_model(
+                    model=model,
+                    model_group_max_budget=group_budget,
+                    llm_router=llm_router,
+                    prisma_client=prisma_client,
+                    user_api_key_cache=user_api_key_cache,
+                    proxy_logging_obj=proxy_logging_obj,
+                )
+                await self._increment_model_group_spend(
+                    scope_prefix=spend_prefix,
+                    scope_id=scope_id,
+                    model_group_max_budget=group_budget,
+                    groups=groups,
+                    response_cost=response_cost,
+                    job=job,
+                )
+                await self._increment_model_group_rate(
+                    scope_prefix=rate_prefix,
+                    scope_id=scope_id,
+                    model_group_max_budget=group_budget,
+                    groups=groups,
+                    total_tokens=total_tokens if isinstance(total_tokens, int) else 0,
                 )
 
         if self.dual_cache.redis_cache is not None:

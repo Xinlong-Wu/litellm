@@ -4068,6 +4068,7 @@ async def test_user_info_v2_response_shape(mocker):
         "sso_user_id": None,
         "teams": ["team-a", "team-b"],
         "model_max_budget": {"gpt-3.5-turbo": {"budget_limit": 5.0, "time_period": "30d"}},
+        "model_group_max_budget": {"premium": {"rpm_limit": 5}},
     }
 
     async def mock_find_unique(*args, **kwargs):
@@ -4111,6 +4112,7 @@ async def test_user_info_v2_response_shape(mocker):
         "teams",
         "object_permission",
         "model_max_budget",
+        "model_group_max_budget",
         "model_max_budget_usage",
         "budget_limits_usage",
     }
@@ -4118,6 +4120,7 @@ async def test_user_info_v2_response_shape(mocker):
 
     # The dashboard's user edit form hydrates its per-model budget rows from
     # these two, so dropping them makes a save replace the user's budgets.
+    assert response_dict["model_group_max_budget"] == {"premium": {"rpm_limit": 5}}
     assert response_dict["model_max_budget"] == {"gpt-3.5-turbo": {"budget_limit": 5.0, "time_period": "30d"}}
     assert response_dict["model_max_budget_usage"] == {
         "gpt-3.5-turbo": {"current_spend": 0.0, "budget_limit": 5.0, "time_period": "30d", "budget_reset_at": None}

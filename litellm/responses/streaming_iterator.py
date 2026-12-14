@@ -317,7 +317,14 @@ _ERROR_CODE_HTTP_STATUS: Final[Mapping[str, int]] = MappingProxyType(
 )
 
 
-def _error_event_fields(error_obj: object) -> tuple[str, str | None, str | None]:
+def _error_event_fields(
+    error_obj: object,
+) -> tuple[
+    str,
+    str | None,
+    str | None,
+    str | Mapping[str, object] | None,
+]:
     if _is_json_object(error_obj):
         raw_message = error_obj.get("message")
         raw_type = error_obj.get("type")
@@ -330,10 +337,12 @@ def _error_event_fields(error_obj: object) -> tuple[str, str | None, str | None]
         raw_message = None
         raw_type = None
         raw_code = None
-    message: Final = str(raw_message) if raw_message is not None else "Response API in-stream error"
+    message: Final = raw_message if isinstance(raw_message, str) else "Response API in-stream error"
     error_type: Final = raw_type if isinstance(raw_type, str) else None
     code: Final = str(raw_code) if isinstance(raw_code, (str, int)) and not isinstance(raw_code, bool) else None
-    return message, error_type, code
+    raw_param: Final = _event_field(error_obj, "param")
+    param: Final = raw_param if isinstance(raw_param, str) or _is_json_object(raw_param) else None
+    return message, error_type, code, param
 
 
 def _status_code_for_error_field(field: str) -> int | None:
@@ -350,7 +359,7 @@ def _status_code_for_error_fields(error_type: str | None, error_code: str | None
 
 
 def stream_error_status_and_message(error_obj: object) -> tuple[int, str]:
-    message, error_type, error_code = _error_event_fields(error_obj)
+    message, error_type, error_code, _ = _error_event_fields(error_obj)
     return _status_code_for_error_fields(error_type, error_code), message
 
 
@@ -369,9 +378,9 @@ def map_stream_error_to_exception(
 ) -> Exception:
     from litellm.llms.base_llm.chat.transformation import BaseLLMException
 
-    error_message, error_type, error_code = _error_event_fields(error_obj)
+    error_message, error_type, error_code, error_param = _error_event_fields(error_obj)
     status_code: Final = _status_code_for_error_fields(error_type, error_code)
-    error_fields: Final = {"message": error_message, "type": error_type, "code": error_code}
+    error_fields: Final = {"message": error_message, "type": error_type, "code": error_code, "param": error_param}
     provider_exception: Final = BaseLLMException(
         status_code=status_code,
         message=f"Error code: {status_code} - {json.dumps({'error': error_fields})}",
@@ -849,6 +858,16 @@ class BaseResponsesAPIStreamingIterator:
         )
 
         mapped_exception: Final = self._map_error_event_exception(error_obj)
+        error_message, _, error_code, error_param = _error_event_fields(error_obj)
+        raw_sequence_number: Final = getattr(result, "sequence_number", 0)
+        response_error_event: Final = {
+            "type": "error",
+            "code": error_code,
+            "message": error_message,
+            "param": error_param if isinstance(error_param, str) else None,
+            "sequence_number": raw_sequence_number if isinstance(raw_sequence_number, int) else 0,
+        }
+        mapped_exception.__dict__["_litellm_response_error_event"] = response_error_event
         if not _mid_stream_fallback_eligible(mapped_exception):
             raise mapped_exception
         mapped_status: Final[object] = getattr(mapped_exception, "status_code", None)

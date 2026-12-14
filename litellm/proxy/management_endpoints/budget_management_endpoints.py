@@ -524,6 +524,7 @@ async def budget_settings(
         "model_tpm_limit": {"type": "Object"},
         "model_rpm_limit": {"type": "Object"},
         "budget_limits": {"type": "Object"},
+        "model_group_max_budget": {"type": "Object"},
     }
 
     return_val: Final[list[ConfigList]] = []

@@ -5772,6 +5772,7 @@ async def generate_key_helper_fn(
     llm_router: Router | None = None,
     actor: UserAPIKeyAuth | None = None,
     rollover_max_budget: object = None,
+    model_group_max_budget: object = None,
     key_writer: KeyWriter | None = None,
 ):
     customer_metadata: Final = validated_customer_key_metadata(_DECODED_JSON.validate_python(metadata), None, actor)
@@ -5838,6 +5839,9 @@ async def generate_key_helper_fn(
     validate_model_max_budget(model_max_budget)
     model_max_budget_json: Final = json.dumps(model_max_budget)
     budget_fallbacks_json: Final = json.dumps(budget_fallbacks or {})
+    model_group_max_budget_json: Final = json.dumps(
+        _METADATA_OBJECT.validate_python(model_group_max_budget) if model_group_max_budget is not None else {}
+    )
     user_role = user_role
     tpm_limit = tpm_limit
     rpm_limit = rpm_limit
@@ -5865,6 +5869,7 @@ async def generate_key_helper_fn(
             "allowed_cache_controls": allowed_cache_controls,
             "sso_user_id": sso_user_id,
             "object_permission_id": object_permission_id,
+            "model_group_max_budget": model_group_max_budget_json,
         }
         if teams is not None:
             user_data["teams"] = teams

@@ -57,6 +57,10 @@ COPY litellm/ui/litellm-dashboard/package.json litellm/ui/litellm-dashboard/pack
 RUN --mount=type=cache,target=/root/.npm npm ci --prefer-offline
 
 COPY litellm/ui/litellm-dashboard/ ./
+RUN --mount=type=bind,source=litellm/enterprise,target=/enterprise \
+    if [ -f /enterprise/enterprise_ui/enterprise_colors.json ]; then \
+        cp /enterprise/enterprise_ui/enterprise_colors.json ui_colors.json; \
+    fi
 RUN npm run build
 
 # Builder stage
@@ -114,9 +118,6 @@ COPY . .
 # would otherwise leave behind alongside the fresh ones.
 RUN rm -rf litellm/proxy/_experimental/out
 COPY --from=ui-builder /ui/out/. litellm/proxy/_experimental/out/
-
-# Build Admin UI before final sync (applies the enterprise color override when present)
-RUN sed -i 's/\r$//' litellm/deploy/docker/build_admin_ui.sh && chmod +x litellm/deploy/docker/build_admin_ui.sh && ./litellm/deploy/docker/build_admin_ui.sh
 
 # Install project and workspace packages (fast - deps already cached)
 ARG MATURIN_PEP517_ARGS=""

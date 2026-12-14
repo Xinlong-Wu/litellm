@@ -22,6 +22,7 @@ from litellm.proxy.common_utils.callback_utils import (
     decrypt_callback_vars,
     encrypt_callback_vars,
     get_logging_caching_headers,
+    get_model_group_from_litellm_kwargs,
     get_remaining_tokens_and_requests_from_request_data,
     initialize_callbacks_on_proxy,
     key_logging_entries,
@@ -34,6 +35,18 @@ from litellm.proxy.common_utils.encrypt_decrypt_utils import encrypt_value_helpe
 from litellm.proxy.utils import ProxyLogging
 from litellm.types.guardrails import GuardrailEventHooks
 from litellm.types.utils import CredentialItem
+
+
+def test_response_limits_use_internal_model_group_and_both_metadata_buckets() -> None:
+    data: Final = {
+        "litellm_metadata": {"model_group": "group", "litellm-key-remaining-requests-group": 0},
+        "metadata": {"model_group": "other", "litellm-key-remaining-tokens-group": 10},
+    }
+    assert get_model_group_from_litellm_kwargs({"litellm_params": data}) == "group"
+    assert get_remaining_tokens_and_requests_from_request_data(data) == {
+        "x-litellm-key-remaining-requests-group": 0,
+        "x-litellm-key-remaining-tokens-group": 10,
+    }
 
 
 def test_get_remaining_tokens_and_requests_from_request_data():

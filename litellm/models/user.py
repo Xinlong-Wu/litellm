@@ -5,6 +5,7 @@ Canonical definition for ``litellm_usertable``. Re-exported from
 ``litellm.proxy._types`` for backwards compatibility.
 """
 
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Final
 
@@ -52,6 +53,7 @@ class LiteLLM_UserTable(LiteLLMPydanticObjectBase):
     policies: list[str] = []
     model_spend: dict | None = {}
     model_max_budget: dict | None = {}
+    model_group_max_budget: Mapping[str, object] | None = Field(default_factory=dict)
     created_at: datetime | None = None
     updated_at: datetime | None = None
     organization_memberships: list[LiteLLM_OrganizationMembershipTable] | None = None

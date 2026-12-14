@@ -2909,12 +2909,14 @@ async def test_update_team_team_member_budget_not_passed_to_db(
             team_member_budget_duration=None,
             team_member_rollover_max_budget=None,
             team_member_model_max_budget=None,
+            team_member_model_group_max_budget=None,
             user_api_key_cache=None,
             explicitly_set_fields=frozenset(),
         ):
             # Remove team_member_budget from updated_kv as the real function does
             result_kv = updated_kv.copy()
             result_kv.pop("team_member_budget", None)
+            result_kv.pop("team_member_model_group_max_budget", None)
             return result_kv
 
         mock_upsert_budget.side_effect = mock_upsert_side_effect
@@ -3007,6 +3009,15 @@ async def test_update_team_team_member_budget_not_passed_to_db(
         )
 
 
+def test_member_group_budget_omission_preserves_limits_and_explicit_null_clears_only_groups() -> None:
+    from litellm.proxy.management_endpoints.team_endpoints import TeamMemberBudgetHandler
+
+    omitted = TeamMemberBudgetHandler._member_budget_patch("budget", {"team_member_rpm_limit"}, rpm_limit=10)
+    cleared = TeamMemberBudgetHandler._member_budget_patch("budget", {"team_member_model_group_max_budget"})
+    assert omitted.model_dump(exclude_unset=True) == {"budget_id": "budget", "rpm_limit": 10}
+    assert cleared.model_dump(exclude_unset=True) == {"budget_id": "budget", "model_group_max_budget": {}}
+
+
 def test_clean_team_member_fields():
     """
     Test that _clean_team_member_fields removes all team member fields from a dictionary.
@@ -3022,6 +3033,7 @@ def test_clean_team_member_fields():
         "team_member_budget_duration": "30d",
         "team_member_rpm_limit": 50,
         "team_member_tpm_limit": 1000,
+        "team_member_model_group_max_budget": {"premium": {"max_budget": 10.0}},
         "other_field": "should_remain",
     }
 
@@ -3031,6 +3043,7 @@ def test_clean_team_member_fields():
     assert "team_member_budget_duration" not in data_dict
     assert "team_member_rpm_limit" not in data_dict
     assert "team_member_tpm_limit" not in data_dict
+    assert "team_member_model_group_max_budget" not in data_dict
     assert data_dict["team_id"] == "test_team"
     assert data_dict["team_alias"] == "Test Team"
     assert data_dict["other_field"] == "should_remain"
@@ -3491,12 +3504,14 @@ async def test_update_team_with_team_member_budget_duration(
             team_member_budget_duration=None,
             team_member_rollover_max_budget=None,
             team_member_model_max_budget=None,
+            team_member_model_group_max_budget=None,
             user_api_key_cache=None,
             explicitly_set_fields=frozenset(),
         ):
             result_kv = updated_kv.copy()
             result_kv.pop("team_member_budget", None)
             result_kv.pop("team_member_budget_duration", None)
+            result_kv.pop("team_member_model_group_max_budget", None)
             return result_kv
 
         mock_upsert_budget.side_effect = mock_upsert_side_effect
@@ -12223,6 +12238,7 @@ async def test_create_team_member_budget_table_with_duration():
         team_member_budget=20.0,
         team_member_budget_duration="30d",
         team_member_model_max_budget={"gpt-4o": {"max_budget": 5.0, "budget_duration": "1d"}},
+        team_member_model_group_max_budget={"premium": {"max_budget": 10.0, "budget_duration": "1d"}},
     )
 
     with patch(
@@ -12237,6 +12253,7 @@ async def test_create_team_member_budget_table_with_duration():
             team_member_budget=20.0,
             team_member_budget_duration="30d",
             team_member_model_max_budget=data.team_member_model_max_budget,
+            team_member_model_group_max_budget=data.team_member_model_group_max_budget,
         )
 
         mock_new_budget.assert_awaited_once()
@@ -12244,6 +12261,7 @@ async def test_create_team_member_budget_table_with_duration():
         assert budget_request.budget_duration == "30d"
         assert budget_request.max_budget == 20.0
         assert budget_request.model_max_budget == data.team_member_model_max_budget
+        assert budget_request.model_group_max_budget == data.team_member_model_group_max_budget
         assert result["metadata"]["team_member_budget_id"] == "budget-abc"
 
 
@@ -12279,14 +12297,16 @@ async def test_upsert_team_member_model_max_budget_updates_default_budget_and_ev
             user_api_key_dict=UserAPIKeyAuth(user_role=LitellmUserRoles.PROXY_ADMIN, user_id="admin"),
             updated_kv={"team_id": "test-team", "team_member_model_max_budget": model_budget},
             team_member_model_max_budget=model_budget,
+            team_member_model_group_max_budget={"premium": {"rpm_limit": 15}},
             user_api_key_cache=cache,
-            explicitly_set_fields={"team_member_model_max_budget"},
+            explicitly_set_fields={"team_member_model_max_budget", "team_member_model_group_max_budget"},
         )
 
     budget_update: Final = prisma.db.litellm_budgettable.update.call_args.kwargs
     assert budget_update["where"]["budget_id"] == "member-budget-1"
     assert budget_update["data"]["budget_id"] == "member-budget-1"
     assert json.loads(budget_update["data"]["model_max_budget"]) == model_budget
+    assert json.loads(budget_update["data"]["model_group_max_budget"]) == {"premium": {"rpm_limit": 15}}
     assert result["metadata"]["team_member_budget_id"] == "member-budget-1"
     assert "team_member_model_max_budget" not in result
     cache.async_delete_cache.assert_awaited_once_with(key="team_member_default_budget:member-budget-1")

@@ -1373,6 +1373,7 @@ async def user_info_v2(
                 "teams": user_data.get("teams") or [],
                 "object_permission": user_data.get("object_permission"),
                 "model_max_budget": user_data.get("model_max_budget"),
+                "model_group_max_budget": user_data.get("model_group_max_budget"),
                 "model_max_budget_usage": await build_model_max_budget_usage(
                     entity_type=Litellm_EntityType.USER,
                     entity_id=row_user_key,
@@ -1537,7 +1538,7 @@ def _update_internal_user_params(
         if k in ("max_budget", "budget_duration", "tpm_limit", "rpm_limit", "budget_limits", "rollover_max_budget"):
             if k in fields_set:
                 non_default_values[k] = v
-        elif k == "model_max_budget":
+        elif k in ("model_max_budget", "model_group_max_budget"):
             if k in fields_set:
                 try:
                     _USER_MODEL_BUDGET_ADAPTER.validate_python({} if v is None else v)
@@ -1820,6 +1821,7 @@ async def _update_single_user_helper(
             "rollover_max_budget",
             "budget_limits",
             "model_max_budget",
+            "model_group_max_budget",
             "soft_budget",
             "spend",
             "object_permission",
@@ -2314,11 +2316,10 @@ async def bulk_user_update(
                 if shared_values:
                     _ = await user_tx_db(transaction).update_many(
                         where={},
-                        data=(
-                            {**shared_values, "model_max_budget": json.dumps(shared_values["model_max_budget"])}
-                            if "model_max_budget" in shared_values
-                            else dict(shared_values)
-                        ),
+                        data={
+                            key: json.dumps(value) if key in ("model_max_budget", "model_group_max_budget") else value
+                            for key, value in shared_values.items()
+                        },
                     )
                 for windows_json in frozenset(windows_by_user.values()):
                     _ = await update_many_in(

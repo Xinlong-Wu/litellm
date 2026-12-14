@@ -1812,6 +1812,26 @@ async def common_checks(
                     team_membership=loaded_team_membership,
                     team_membership_loaded=team_membership_loaded,
                 ),
+                _check_user_model_group_budget(
+                    user_object=user_object,
+                    valid_token=valid_token,
+                    model=_model,
+                    llm_router=llm_router,
+                    prisma_client=prisma_client,
+                    user_api_key_cache=user_api_key_cache,
+                    proxy_logging_obj=proxy_logging_obj,
+                ),
+                _check_team_member_model_group_budget(
+                    team_object=team_object,
+                    valid_token=valid_token,
+                    model=_model,
+                    llm_router=llm_router,
+                    prisma_client=prisma_client,
+                    user_api_key_cache=user_api_key_cache,
+                    proxy_logging_obj=proxy_logging_obj,
+                    team_membership=loaded_team_membership,
+                    team_membership_loaded=team_membership_loaded,
+                ),
                 check_end_user_budget(end_user_obj=end_user_object, route=route)
                 if end_user_object is not None and end_user_object.litellm_budget_table is not None
                 else None,
@@ -7500,6 +7520,11 @@ def _raise_team_member_without_membership(user_id: str, team_id: str) -> None:
     )
 
 
+def _default_member_budget_id(team: LiteLLM_TeamTable) -> str | None:
+    budget_id: Final = (team.metadata or {}).get("team_member_budget_id")
+    return budget_id if isinstance(budget_id, str) else None
+
+
 async def _check_team_member_budget(
     team_object: LiteLLM_TeamTable | None,
     user_object: LiteLLM_UserTable | None,
@@ -7531,7 +7556,7 @@ async def _check_team_member_budget(
         # default configured via team.metadata["team_member_budget_id"].
         member_budget_row: Final = loaded_membership.litellm_budget_table if loaded_membership is not None else None
         now: Final = get_utc_datetime()
-        default_budget_id: Final = (team_object.metadata or {}).get("team_member_budget_id")
+        default_budget_id: Final = _default_member_budget_id(team_object)
         team_default_budget: Final = (
             await get_team_member_default_budget(
                 budget_id=default_budget_id,
@@ -7590,6 +7615,179 @@ async def _check_team_member_budget(
 
             if native.refused:
                 raise native.error()
+
+
+def _normalize_models(model: str | Sequence[str] | None) -> tuple[str, ...]:
+    if model is None:
+        return ()
+    return (model,) if isinstance(model, str) else tuple(item for item in model if item)
+
+
+async def get_budgeted_groups_for_model(
+    model: str,
+    model_group_max_budget: Mapping[str, object],
+    llm_router: Router | None,
+    prisma_client: PrismaClient | None,
+    user_api_key_cache: UserApiKeyCache,
+    proxy_logging_obj: ProxyLogging | None,
+) -> tuple[str, ...]:
+    """Return budgeted access groups containing ``model``.
+
+    Access-group membership intentionally uses the same cached matcher as model
+    authorization, keeping aliases and wildcard semantics consistent with the
+    request admission path.
+    """
+    matched: Final[list[str]] = []  # mutable-ok: append matched groups before returning an immutable tuple
+    for group_id in model_group_max_budget:
+        models = await _get_models_from_access_groups(
+            access_group_ids=[group_id],
+            prisma_client=prisma_client,
+            user_api_key_cache=user_api_key_cache,
+            proxy_logging_obj=proxy_logging_obj,
+        )
+        if not models:
+            continue
+        try:
+            _can_object_call_model(
+                model=model,
+                llm_router=llm_router,
+                models=models,
+                team_model_aliases=None,
+                team_id=None,
+                object_type="key",
+            )
+        except ProxyException:
+            continue
+        matched.append(group_id)
+    return tuple(matched)
+
+
+async def _check_user_model_group_budget(
+    user_object: LiteLLM_UserTable | None,
+    valid_token: UserAPIKeyAuth | None,
+    model: str | Sequence[str] | None,
+    llm_router: Router | None,
+    prisma_client: PrismaClient | None,
+    user_api_key_cache: UserApiKeyCache,
+    proxy_logging_obj: ProxyLogging,
+) -> None:
+    """Enforce a user's aggregate budget for each configured model group."""
+    if user_object is None or valid_token is None or valid_token.user_id is None:
+        return
+    group_budgets: Final = user_object.model_group_max_budget
+    if not group_budgets:
+        return
+
+    valid_token.user_model_group_max_budget = group_budgets  # rebind-ok: pass limits to spend hook
+
+    from litellm.proxy.proxy_server import model_max_budget_limiter
+
+    for requested_model in _normalize_models(model):
+        groups = await get_budgeted_groups_for_model(
+            model=requested_model,
+            model_group_max_budget=group_budgets,
+            llm_router=llm_router,
+            prisma_client=prisma_client,
+            user_api_key_cache=user_api_key_cache,
+            proxy_logging_obj=proxy_logging_obj,
+        )
+        if groups:
+            await model_max_budget_limiter.is_user_within_model_group_budget(
+                user_id=valid_token.user_id,
+                user_model_group_max_budget=group_budgets,
+                groups=groups,
+            )
+
+
+async def _resolve_team_member_model_group_budget(
+    team_object: LiteLLM_TeamTable,
+    user_id: str,
+    prisma_client: PrismaClient | None,
+    user_api_key_cache: UserApiKeyCache,
+    proxy_logging_obj: ProxyLogging,
+    team_membership: LiteLLM_TeamMembership | None = None,
+    team_membership_loaded: bool = False,
+) -> Mapping[str, object] | None:
+    """Resolve a member override first, then the team's default budget."""
+    membership: Final = (
+        team_membership
+        if team_membership_loaded
+        else await get_team_membership(
+            user_id=user_id,
+            team_id=team_object.team_id,
+            prisma_client=prisma_client,
+            user_api_key_cache=user_api_key_cache,
+            proxy_logging_obj=proxy_logging_obj,
+        )
+    )
+    if (
+        membership is not None
+        and membership.litellm_budget_table is not None
+        and membership.litellm_budget_table.model_group_max_budget
+    ):
+        return membership.litellm_budget_table.model_group_max_budget
+
+    default_budget_id: Final = _default_member_budget_id(team_object)
+    if isinstance(default_budget_id, str):
+        default_budget: Final = await get_team_member_default_budget(
+            budget_id=default_budget_id,
+            prisma_client=prisma_client,
+            user_api_key_cache=user_api_key_cache,
+        )
+        if default_budget is not None and default_budget.model_group_max_budget:
+            return default_budget.model_group_max_budget
+    return None
+
+
+async def _check_team_member_model_group_budget(
+    team_object: LiteLLM_TeamTable | None,
+    valid_token: UserAPIKeyAuth | None,
+    model: str | Sequence[str] | None,
+    llm_router: Router | None,
+    prisma_client: PrismaClient | None,
+    user_api_key_cache: UserApiKeyCache,
+    proxy_logging_obj: ProxyLogging,
+    team_membership: LiteLLM_TeamMembership | None = None,
+    team_membership_loaded: bool = False,
+) -> None:
+    """Enforce a member's model-group budget within its team."""
+    if team_object is None or not team_object.team_id:
+        return
+    if valid_token is None or valid_token.user_id is None:
+        return
+
+    group_budgets: Final = await _resolve_team_member_model_group_budget(
+        team_object=team_object,
+        user_id=valid_token.user_id,
+        prisma_client=prisma_client,
+        user_api_key_cache=user_api_key_cache,
+        proxy_logging_obj=proxy_logging_obj,
+        team_membership=team_membership,
+        team_membership_loaded=team_membership_loaded,
+    )
+    if not group_budgets:
+        return
+
+    valid_token.team_member_model_group_max_budget = group_budgets  # rebind-ok: pass limits to spend hook
+
+    from litellm.proxy.proxy_server import model_max_budget_limiter
+
+    for requested_model in _normalize_models(model):
+        groups = await get_budgeted_groups_for_model(
+            model=requested_model,
+            model_group_max_budget=group_budgets,
+            llm_router=llm_router,
+            prisma_client=prisma_client,
+            user_api_key_cache=user_api_key_cache,
+            proxy_logging_obj=proxy_logging_obj,
+        )
+        if groups:
+            await model_max_budget_limiter.is_team_member_within_model_group_budget(
+                user_id=valid_token.user_id,
+                team_id=team_object.team_id,
+                team_member_model_group_max_budget=group_budgets,
+                groups=groups,
+            )
 
 
 async def check_team_member_model_access(

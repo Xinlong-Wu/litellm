@@ -3311,6 +3311,25 @@
       "allProxyModels": "所有代理模型",
       "allProviderModels": "所有 {{provider}} 模型"
     },
+    "modelGroupBudgetEditor": {
+      "user": "模型组预算",
+      "userHint": "可按访问组限制该用户的支出、TPM 或 RPM。同一访问组内的所有模型共享限额。",
+      "team": "默认模型组预算",
+      "teamHint": "对每位成员，同一访问组内的所有模型共享支出、TPM 或 RPM 限额。",
+      "empty": "尚未设置模型组预算。",
+      "group": "访问组",
+      "noGroups": "暂无访问组",
+      "budget": "预算上限（美元）",
+      "budgetRow": "预算上限 {{row}}",
+      "durationRow": "预算周期 {{row}}",
+      "window": "重置周期",
+      "tpm": "TPM 限制",
+      "tpmRow": "TPM 限制 {{row}}",
+      "rpm": "RPM 限制",
+      "rpmRow": "RPM 限制 {{row}}",
+      "remove": "删除模型组预算 {{row}}",
+      "add": "添加模型组预算"
+    },
     "modelMaxBudgetEditor": {
       "periods": {
         "hourly": "每小时",

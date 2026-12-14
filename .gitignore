@@ -63,6 +63,7 @@ litellm/ui/litellm-dashboard/package.json
 litellm/ui/litellm-dashboard/package-lock.json
 litellm/deploy/helm/litellm/charts/*.tgz
 litellm/deploy/helm/*.tgz
+litellm/proxy/_experimental/out/
 litellm/proxy/vertex_key.json
 **/.vim/
 **/node_modules
