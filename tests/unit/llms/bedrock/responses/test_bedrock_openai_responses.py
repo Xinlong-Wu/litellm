@@ -24,6 +24,11 @@ from litellm.types.utils import LlmProviders
 from litellm.utils import ProviderConfigManager
 
 MODEL = "global.openai.gpt-5.6-sol"
+API_BASES_BEHIND_A_RUNTIME_ENDPOINT: Final = (
+    None,
+    "https://signing-host.example.com",
+    "https://signing-host.example.com/openai/v1/chat/completions",
+)
 
 
 def _cfg():
@@ -31,6 +36,10 @@ def _cfg():
 
 
 class TestCompleteURL:
+    @pytest.fixture(autouse=True)
+    def no_env_runtime_endpoint(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("AWS_BEDROCK_RUNTIME_ENDPOINT", raising=False)
+
     def test_default_host_and_path(self):
         url = _cfg().get_complete_url(None, {"aws_region_name": "us-east-1"})
         assert url == "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1/responses"
@@ -49,17 +58,40 @@ class TestCompleteURL:
             "https://proxy.example.com/v1",
             "https://proxy.example.com/v1/responses",
             "https://proxy.example.com/responses",
+            "https://proxy.example.com/openai/v1/chat/completions",
+            "https://proxy.example.com/v1/chat/completions",
+            "https://proxy.example.com/chat/completions/",
         ],
     )
     def test_custom_host_is_preserved_and_path_never_doubles(self, api_base):
         url = _cfg().get_complete_url(api_base, {"aws_region_name": "us-east-1"})
         assert url == "https://proxy.example.com/openai/v1/responses"
 
-    def test_runtime_endpoint_param_is_honoured(self):
-        url = _cfg().get_complete_url(
-            None, {"aws_region_name": "us-east-1", "aws_bedrock_runtime_endpoint": "https://vpce.example.com"}
+    @pytest.mark.parametrize("api_base", API_BASES_BEHIND_A_RUNTIME_ENDPOINT)
+    def test_runtime_endpoint_param_wins_over_api_base_like_converse(self, api_base: str | None) -> None:
+        url: Final = _cfg().get_complete_url(
+            api_base, {"aws_region_name": "us-east-1", "aws_bedrock_runtime_endpoint": "https://vpce.example.com"}
         )
         assert url == "https://vpce.example.com/openai/v1/responses"
+
+    def test_env_runtime_endpoint_is_used_without_api_base(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("AWS_BEDROCK_RUNTIME_ENDPOINT", "https://env-egress.example.com/")
+        url: Final = _cfg().get_complete_url(None, {"aws_region_name": "us-east-1"})
+        assert url == "https://env-egress.example.com/openai/v1/responses"
+
+    @pytest.mark.parametrize(
+        "api_base", ["https://signing-host.example.com", "https://signing-host.example.com/openai/v1/chat/completions"]
+    )
+    def test_api_base_wins_over_env_runtime_endpoint(self, monkeypatch: pytest.MonkeyPatch, api_base: str) -> None:
+        monkeypatch.setenv("AWS_BEDROCK_RUNTIME_ENDPOINT", "https://env-egress.example.com/")
+        url: Final = _cfg().get_complete_url(api_base, {"aws_region_name": "us-east-1"})
+        assert url == "https://signing-host.example.com/openai/v1/responses"
+
+    def test_empty_runtime_endpoint_counts_as_unset(self) -> None:
+        url: Final = _cfg().get_complete_url(
+            "https://signing-host.example.com", {"aws_region_name": "us-east-1", "aws_bedrock_runtime_endpoint": ""}
+        )
+        assert url == "https://signing-host.example.com/openai/v1/responses"
 
 
 class TestAuth:
@@ -225,9 +257,10 @@ class TestProviderResolution:
 
 
 class TestUnsupportedToolDrop:
-    """Codex sends a web_search tool on every turn; bedrock-runtime 400s the whole request over it."""
+    """bedrock-runtime accepts hosted web_search; other unsupported built-ins like file_search are dropped."""
 
     _WEB_SEARCH_TOOL = {"type": "web_search", "external_web_access": False}
+    _FILE_SEARCH_TOOL = {"type": "file_search", "vector_store_ids": ["vs_1"]}
     _SHELL_TOOL = {"type": "function", "name": "shell", "parameters": {"type": "object", "properties": {}}}
     _NAMESPACE_TOOL = {
         "type": "namespace",
@@ -246,21 +279,44 @@ class TestUnsupportedToolDrop:
         )
         return body.get("tools")
 
-    def test_codex_default_tools_reach_the_endpoint_without_web_search(self, caplog):
+    def test_codex_default_tools_reach_the_endpoint_with_web_search(self, caplog):
         with caplog.at_level(logging.WARNING, logger="LiteLLM"):
-            outbound = self._outbound_tools([self._SHELL_TOOL, self._WEB_SEARCH_TOOL, self._NAMESPACE_TOOL])
-        assert outbound == [self._SHELL_TOOL, self._NAMESPACE_TOOL]
+            outbound = self._outbound_tools(
+                [self._SHELL_TOOL, self._WEB_SEARCH_TOOL, self._NAMESPACE_TOOL, self._FILE_SEARCH_TOOL]
+            )
+        assert outbound == [self._SHELL_TOOL, self._WEB_SEARCH_TOOL, self._NAMESPACE_TOOL]
         dropped = [r.getMessage() for r in caplog.records if "dropping unsupported tool type" in r.getMessage()]
-        assert len(dropped) == 1 and "web_search" in dropped[0]
+        assert len(dropped) == 1
+        assert "dropping unsupported tool type(s) ['file_search']" in dropped[0]
+
+    def test_web_search_survives_with_its_options(self, caplog):
+        tool = {"type": "web_search", "external_web_access": False, "search_context_size": "low"}
+        with caplog.at_level(logging.WARNING, logger="LiteLLM"):
+            outbound = self._outbound_tools([tool])
+        assert outbound == [tool]
+        assert not [r for r in caplog.records if "dropping unsupported tool type" in r.getMessage()]
 
     def test_only_unsupported_tools_means_no_tools_key(self):
-        assert self._outbound_tools([self._WEB_SEARCH_TOOL, {"type": "web_search_preview"}]) is None
+        assert self._outbound_tools([self._FILE_SEARCH_TOOL, {"type": "web_search_preview"}]) is None
 
     def test_supported_tools_are_not_logged_as_dropped(self, caplog):
         with caplog.at_level(logging.WARNING, logger="LiteLLM"):
             outbound = self._outbound_tools([self._SHELL_TOOL, {"type": "custom", "name": "exec"}])
         assert outbound == [self._SHELL_TOOL, {"type": "custom", "name": "exec"}]
         assert not [r for r in caplog.records if "dropping unsupported tool type" in r.getMessage()]
+
+    @pytest.mark.parametrize(
+        "model",
+        [
+            "bedrock/us.openai.gpt-5.6-sol",
+            "bedrock/global.openai.gpt-5.6-sol",
+            "bedrock/us.openai.gpt-5.6-terra",
+            "bedrock/global.openai.gpt-5.6-terra",
+            "bedrock/us-gov.openai.gpt-5.6-terra",
+        ],
+    )
+    def test_cost_map_advertises_web_search_support(self, model: str, local_model_cost_map: None):
+        assert litellm.supports_web_search(model=model) is True
 
 
 class TestFileSearchEmulation:

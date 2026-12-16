@@ -46,7 +46,7 @@ pytestmark = pytest.mark.e2e
 
 COHERE_BACKEND = "cohere/command-r-08-2024"
 GEMINI_BACKEND = "gemini/gemini-3.8-flash"
-VERTEX_BACKEND: Final = "vertex_ai/gemini-2.5-flash"
+VERTEX_BACKEND: Final = "vertex_ai/gemini-3.8-flash"
 AZURE_OPENAI_BACKEND: Final = "azure/gpt-5.4-nano"
 AZURE_OPENAI_API_VERSION: Final = "v1"
 AZURE_FOUNDRY_BACKEND: Final = "azure_ai/claude-haiku-4-5"
@@ -133,17 +133,9 @@ def _streamed_tool_call(events: list[str]) -> tuple[str, str]:
 
 _FIXTURES_DIR: Final = Path(__file__).parent / "fixtures"
 CAT_IMAGE: Final = _FIXTURES_DIR / "cat.jpg"
-OPENAI_VISION_BACKEND = "openai/gpt-4o"
 
 
 def _cat_image_data_url() -> str:
-    """The vision image as a data URL, read from a fixture we own.
-
-    An https URL would make every vision run depend on a third-party host staying
-    up and unthrottled, and a 429 from that host reads as a gateway failure. It also
-    changes what is under test per provider: litellm downloads the image itself for
-    bedrock, while openai is handed the link and fetches it from its own servers. A
-    data URL removes the host and puts both providers on the same bytes."""
     return "data:image/jpeg;base64," + base64.b64encode(CAT_IMAGE.read_bytes()).decode()
 
 
@@ -456,7 +448,7 @@ class TestVertexChatCompletions:
             LiteLLMParamsBody(
                 model=VERTEX_BACKEND,
                 vertex_project="os.environ/VERTEXAI_PROJECT",
-                vertex_location="us-central1",
+                vertex_location="global",
             ),
         )
         resources.defer(lambda: client.proxy.delete_model(model_id))
@@ -492,7 +484,7 @@ class TestVertexChatCompletions:
                             content=f"Reply with the single word pong. {unique_marker()}",
                         )
                     ],
-                    max_tokens=32,
+                    max_tokens=1024,
                 ),
             )
         )
@@ -533,7 +525,7 @@ class TestVertexChatCompletions:
                     ],
                     tools=[_WEATHER_TOOL],
                     tool_choice="required",
-                    max_tokens=128,
+                    max_tokens=1024,
                 ),
             )
         )
@@ -561,7 +553,7 @@ class TestVertexChatCompletions:
 
         response = unwrap(
             client.proxy.chat(
-                key, ChatBody(model=model, messages=_vision_messages(), max_tokens=32, reasoning_effort="none")
+                key, ChatBody(model=model, messages=_vision_messages(), max_tokens=256, reasoning_effort="none")
             )
         )
         _assert_describes_cat(response)
@@ -595,7 +587,7 @@ class TestVertexChatCompletions:
                         content=f"Count from 1 to 5, one number per line. {unique_marker()}",
                     )
                 ],
-                max_tokens=64,
+                max_tokens=1024,
                 stream=True,
             ),
         )
@@ -1041,7 +1033,7 @@ class TestOpenAIChatCompletions:
             domain=Domain.LLM_TRANSLATION,
             route=Route.CHAT_COMPLETIONS,
             providers=(Provider.OPENAI,),
-            models=(OPENAI_VISION_BACKEND,),
+            models=(OPENAI_BACKEND,),
             capabilities=(Capability.VISION,),
             mode=Mode.NONSTREAM,
         )
@@ -1051,7 +1043,7 @@ class TestOpenAIChatCompletions:
     ) -> None:
         model = f"e2e-openai-vision-{unique_marker()}"
         model_id = client.proxy.create_model(
-            model, LiteLLMParamsBody(model=OPENAI_VISION_BACKEND, api_key="os.environ/OPENAI_API_KEY")
+            model, LiteLLMParamsBody(model=OPENAI_BACKEND, api_key="os.environ/OPENAI_API_KEY")
         )
         resources.defer(lambda: client.proxy.delete_model(model_id))
         key = resources.key()

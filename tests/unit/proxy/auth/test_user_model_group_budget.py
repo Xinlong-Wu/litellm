@@ -75,6 +75,38 @@ def _patch_group_models():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("with_model_budget", [False, True])
+async def test_success_charges_each_group_once_even_without_per_model_limits(with_model_budget: bool) -> None:
+    cache = DualCache()
+    limiter = _PROXY_VirtualKeyModelMaxBudgetLimiter(dual_cache=cache, clock=lambda: 1767225600.0)
+    config = {"max_budget": 0.5, "budget_duration": "1d", "rpm_limit": 1, "tpm_limit": 10}
+    kwargs = {
+        "standard_logging_object": {
+            "response_cost": 0.75,
+            "model": "gpt-4o",
+            "model_group": "gpt-4o",
+            "total_tokens": 2,
+            "metadata": {"user_api_key_user_id": "user-1", "user_api_key_team_id": "team-1"},
+        },
+        "litellm_params": {
+            "metadata": {
+                "user_api_key_user_model_group_max_budget": {GROUP_ID: config},
+                "user_api_key_team_member_model_group_max_budget": {GROUP_ID: config},
+                "user_api_key_user_model_max_budget": {"gpt-4o": config} if with_model_budget else {},
+            }
+        },
+    }
+    with _patch_group_models():
+        await limiter.async_log_success_event(kwargs, None, None, None)
+
+    for scope, entity in (("user", "user-1"), ("team_member", "user-1:team-1")):
+        assert await cache.async_get_cache(key=f"{scope}_model_group_spend:{entity}:{GROUP_ID}:1d") == 0.75
+        rate_key = f"{entity}:{GROUP_ID}:2026-01-01-00-00"
+        assert await cache.async_get_cache(key=f"{scope}_model_group_rate_rpm:{rate_key}") == 1
+        assert await cache.async_get_cache(key=f"{scope}_model_group_rate_tpm:{rate_key}") == 2
+
+
+@pytest.mark.asyncio
 async def test_user_model_group_budget_blocks_when_over_cap():
     limiter = await _seeded_limiter(USER_GROUP_SPEND_CACHE_KEY_PREFIX, "user-1", cost=0.02)
     user_object = LiteLLM_UserTable(user_id="user-1", model_group_max_budget=GROUP_BUDGET)
@@ -121,6 +153,7 @@ async def test_user_model_group_rate_limit_blocks_when_over_cap():
             )
     assert GROUP_ID in str(exc.value)
     assert valid_token.user_model_group_max_budget == GROUP_RPM
+    assert "user_model_group_max_budget" not in valid_token.model_dump(mode="json")
 
 
 @pytest.mark.asyncio
@@ -155,6 +188,7 @@ async def test_team_member_model_group_rate_limit_blocks_when_over_cap():
                 proxy_logging_obj=MagicMock(),
             )
     assert valid_token.team_member_model_group_max_budget == GROUP_RPM
+    assert "team_member_model_group_max_budget" not in valid_token.model_dump(mode="json")
 
 
 @pytest.mark.asyncio
@@ -177,6 +211,7 @@ async def test_user_model_group_budget_passes_for_model_outside_group():
             user_api_key_cache=MagicMock(),
             proxy_logging_obj=MagicMock(),
         )
+    assert valid_token.user_model_group_max_budget == GROUP_BUDGET
 
 
 @pytest.mark.asyncio
@@ -195,6 +230,7 @@ async def test_user_model_group_budget_noop_without_config():
             user_api_key_cache=MagicMock(),
             proxy_logging_obj=MagicMock(),
         )
+    assert valid_token.user_model_group_max_budget is None
 
 
 @pytest.mark.asyncio

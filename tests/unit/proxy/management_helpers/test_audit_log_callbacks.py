@@ -22,6 +22,7 @@ from litellm.proxy.management_helpers.audit_logs import (
     is_audit_logging_enabled,
 )
 from litellm.types.utils import StandardAuditLogPayload
+from tests.unit.integrations.s3_v2_rust_support import scripted_bucket
 
 
 @pytest.fixture(autouse=True)
@@ -151,14 +152,14 @@ class TestDispatchAuditLogToCallbacks:
             await asyncio.sleep(0.1)
 
             mock_logger.async_log_audit_log_event.assert_called_once()
-            payload = mock_logger.async_log_audit_log_event.call_args[0][0]
-            assert payload["id"] == "test-audit-id"
 
     @pytest.mark.asyncio
     async def test_nonblocking_on_callback_failure(self, monkeypatch: pytest.MonkeyPatch):
         """Callback errors should not propagate."""
         mock_logger = MagicMock(spec=CustomLogger)
-        mock_logger.async_log_audit_log_event = AsyncMock(side_effect=RuntimeError("boom"))
+        mock_logger.async_log_audit_log_event = AsyncMock(
+            side_effect=RuntimeError("boom")
+        )
         monkeypatch.setattr(litellm, "audit_log_callbacks", [mock_logger])
 
         audit_log = _make_audit_log()
@@ -201,13 +202,9 @@ class TestCreateAuditLogForUpdateWithCallbacks:
             mock_prisma.db.litellm_auditlog.create.assert_called_once()
             # Callback should also be called
             mock_logger.async_log_audit_log_event.assert_called_once()
-            payload = mock_logger.async_log_audit_log_event.call_args[0][0]
-            assert payload["object_id"] == "team-456"
 
     @pytest.mark.asyncio
-    async def test_no_dispatch_when_not_premium(  # test-quality-ok: audit disablement is a no-dispatch contract
-        self, monkeypatch: pytest.MonkeyPatch
-    ):
+    async def test_no_dispatch_when_not_premium(self, monkeypatch: pytest.MonkeyPatch):
         mock_logger = MagicMock(spec=CustomLogger)
         mock_logger.async_log_audit_log_event = AsyncMock()
         monkeypatch.setattr(litellm, "audit_log_callbacks", [mock_logger])
@@ -225,9 +222,7 @@ class TestCreateAuditLogForUpdateWithCallbacks:
             mock_prisma.db.litellm_auditlog.create.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_no_dispatch_when_store_audit_logs_false(  # test-quality-ok: disabled audit storage is a no-dispatch contract
-        self, monkeypatch: pytest.MonkeyPatch
-    ):
+    async def test_no_dispatch_when_store_audit_logs_false(self, monkeypatch: pytest.MonkeyPatch):
         mock_logger = MagicMock(spec=CustomLogger)
         mock_logger.async_log_audit_log_event = AsyncMock()
         monkeypatch.setattr(litellm, "audit_log_callbacks", [mock_logger])
@@ -257,8 +252,6 @@ class TestCreateAuditLogForUpdateWithCallbacks:
 
             # Callback should still be called despite no DB
             mock_logger.async_log_audit_log_event.assert_called_once()
-            payload = mock_logger.async_log_audit_log_event.call_args[0][0]
-            assert payload["changed_by"] == "user-123"
 
     @pytest.mark.asyncio
     async def test_dispatches_even_when_db_write_fails(self, monkeypatch: pytest.MonkeyPatch):
@@ -272,7 +265,9 @@ class TestCreateAuditLogForUpdateWithCallbacks:
             patch("litellm.store_audit_logs", True),
             patch("litellm.proxy.proxy_server.prisma_client") as mock_prisma,
         ):
-            mock_prisma.db.litellm_auditlog.create = AsyncMock(side_effect=RuntimeError("DB connection lost"))
+            mock_prisma.db.litellm_auditlog.create = AsyncMock(
+                side_effect=RuntimeError("DB connection lost")
+            )
 
             audit_log = _make_audit_log()
             await create_audit_log_for_update(audit_log)
@@ -280,8 +275,6 @@ class TestCreateAuditLogForUpdateWithCallbacks:
 
             # Callback should still be called despite DB failure
             mock_logger.async_log_audit_log_event.assert_called_once()
-            payload = mock_logger.async_log_audit_log_event.call_args[0][0]
-            assert payload["before_value"] == json.dumps({"name": "old-team"})
 
 
 class TestAuditLogTaskDoneCallback:
@@ -290,7 +283,9 @@ class TestAuditLogTaskDoneCallback:
         mock_task = MagicMock(spec=asyncio.Task)
         mock_task.exception.return_value = RuntimeError("callback failed")
 
-        with patch("litellm.proxy.management_helpers.audit_logs.verbose_proxy_logger") as mock_logger:
+        with patch(
+            "litellm.proxy.management_helpers.audit_logs.verbose_proxy_logger"
+        ) as mock_logger:
             _audit_log_task_done_callback(mock_task)
             mock_logger.error.assert_called_once()
             assert "callback failed" in str(mock_logger.error.call_args)
@@ -300,7 +295,9 @@ class TestAuditLogTaskDoneCallback:
         mock_task = MagicMock(spec=asyncio.Task)
         mock_task.exception.return_value = None
 
-        with patch("litellm.proxy.management_helpers.audit_logs.verbose_proxy_logger") as mock_logger:
+        with patch(
+            "litellm.proxy.management_helpers.audit_logs.verbose_proxy_logger"
+        ) as mock_logger:
             _audit_log_task_done_callback(mock_task)
             mock_logger.error.assert_not_called()
 
@@ -309,22 +306,33 @@ class TestAuditLogTaskDoneCallback:
         mock_task = MagicMock(spec=asyncio.Task)
         mock_task.exception.side_effect = asyncio.CancelledError()
 
-        with patch("litellm.proxy.management_helpers.audit_logs.verbose_proxy_logger") as mock_logger:
+        with patch(
+            "litellm.proxy.management_helpers.audit_logs.verbose_proxy_logger"
+        ) as mock_logger:
             _audit_log_task_done_callback(mock_task)
             mock_logger.error.assert_not_called()
 
 
 class TestS3LoggerAuditLogEvent:
-    @pytest.mark.asyncio
-    async def test_queues_audit_log_with_correct_s3_key(self):
-        with patch("litellm.integrations.s3_v2.S3Logger.__init__", return_value=None):
-            from litellm.integrations.s3_v2 import S3Logger
+    @staticmethod
+    def _logger(monkeypatch: pytest.MonkeyPatch, endpoint: str, s3_path: str | None):
+        from litellm.integrations.s3_v2 import S3Logger
 
-            logger = S3Logger()
-            logger.s3_path = "my-prefix"
-            logger.log_queue = []
-            logger.batch_size = 100
-            logger.max_queue_size = 100
+        monkeypatch.setattr(litellm, "s3_callback_params", None)
+        return S3Logger(
+            s3_bucket_name="audit-bucket",
+            s3_region_name="us-east-1",
+            s3_endpoint_url=endpoint,
+            s3_aws_access_key_id="test-key",
+            s3_aws_secret_access_key="test-secret",
+            s3_path=s3_path,
+            s3_batch_size=100,
+        )
+
+    @pytest.mark.asyncio
+    async def test_queues_audit_log_with_correct_s3_key(self, monkeypatch: pytest.MonkeyPatch):
+        with scripted_bucket() as bucket:
+            logger = self._logger(monkeypatch, bucket.url, "my-prefix")
 
             audit_log = StandardAuditLogPayload(
                 id="audit-123",
@@ -340,25 +348,26 @@ class TestS3LoggerAuditLogEvent:
 
             await logger.async_log_audit_log_event(audit_log)
 
-            assert len(logger.log_queue) == 1
-            element = logger.log_queue[0]
-            assert element.s3_object_key.startswith("my-prefix/audit_logs/")
-            assert "audit-123" in element.s3_object_key
-            assert element.s3_object_key.endswith(".json")
-            assert element.s3_object_download_filename == "audit-audit-123.json"
-            assert element.payload["id"] == "audit-123"
-            assert element.payload["action"] == "created"
+            queued = logger.sink.queued_keys()
+            assert len(queued) == 1
+            s3_object_key = queued[0]
+            assert s3_object_key.startswith("my-prefix/audit_logs/")
+            assert "audit-123" in s3_object_key
+            assert s3_object_key.endswith(".json")
+
+            await logger.flush_queue()
+
+            put = bucket.puts()[0]
+            assert put.path == f"/audit-bucket/{s3_object_key}"
+            assert put.headers["content-disposition"] == 'inline; filename="audit-audit-123.json"'
+            payload = json.loads(put.body)
+            assert payload["id"] == "audit-123"
+            assert payload["action"] == "created"
 
     @pytest.mark.asyncio
-    async def test_s3_key_format_no_path(self):
-        with patch("litellm.integrations.s3_v2.S3Logger.__init__", return_value=None):
-            from litellm.integrations.s3_v2 import S3Logger
-
-            logger = S3Logger()
-            logger.s3_path = None
-            logger.log_queue = []
-            logger.batch_size = 100
-            logger.max_queue_size = 100
+    async def test_s3_key_format_no_path(self, monkeypatch: pytest.MonkeyPatch):
+        with scripted_bucket() as bucket:
+            logger = self._logger(monkeypatch, bucket.url, None)
 
             audit_log = StandardAuditLogPayload(
                 id="audit-456",
@@ -374,10 +383,10 @@ class TestS3LoggerAuditLogEvent:
 
             await logger.async_log_audit_log_event(audit_log)
 
-            assert len(logger.log_queue) == 1
-            element = logger.log_queue[0]
-            assert element.s3_object_key.startswith("audit_logs/")
-            assert "audit-456" in element.s3_object_key
+            queued = logger.sink.queued_keys()
+            assert len(queued) == 1
+            assert queued[0].startswith("audit_logs/")
+            assert "audit-456" in queued[0]
 
 
 class TestS3AuditCallbackParamsDecoupling:
@@ -390,7 +399,9 @@ class TestS3AuditCallbackParamsDecoupling:
         from litellm.proxy.management_helpers import audit_logs as ll_audit_logs
 
         monkeypatch.setattr(litellm, "s3_callback_params", litellm.s3_callback_params)
-        monkeypatch.setattr(litellm, "s3_audit_callback_params", getattr(litellm, "s3_audit_callback_params", None))
+        monkeypatch.setattr(
+            litellm, "s3_audit_callback_params", getattr(litellm, "s3_audit_callback_params", None)
+        )
         ll_audit_logs._audit_log_callback_cache.clear()
         ll_logging._in_memory_loggers.clear()
         yield

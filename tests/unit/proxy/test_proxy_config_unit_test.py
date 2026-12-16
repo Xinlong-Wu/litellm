@@ -18,6 +18,9 @@ import io
 import asyncio
 import logging
 
+import yaml
+
+import litellm
 from litellm.proxy.proxy_server import ProxyConfig
 
 INVALID_FILES = ["config_with_missing_include.yaml"]
@@ -160,7 +163,7 @@ async def test_multiple_includes():
     assert config["litellm_settings"]["callbacks"] == ["prometheus"]
 
 
-def test_add_callbacks_from_db_config():
+def test_add_callbacks_from_db_config(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test that callbacks are added correctly and duplicates are prevented"""
     # Setup
     from litellm.integrations.langfuse.langfuse_prompt_management import (
@@ -169,9 +172,8 @@ def test_add_callbacks_from_db_config():
 
     proxy_config = ProxyConfig()
 
-    # Reset litellm callbacks before test
-    litellm.success_callback = []
-    litellm.failure_callback = []
+    for name in ("success_callback", "failure_callback", "_async_success_callback", "_async_failure_callback"):
+        monkeypatch.setattr(litellm, name, [])
 
     # Test Case 1: Add new callbacks
     config_data = {
@@ -197,11 +199,6 @@ def test_add_callbacks_from_db_config():
     # Verify no duplicates were added
     assert len(litellm.success_callback) == 2
     assert len(litellm.failure_callback) == 1
-
-    # Cleanup
-    litellm.success_callback = []
-    litellm.failure_callback = []
-    litellm._known_custom_logger_compatible_callbacks = []
 
 
 def test_add_callbacks_invalid_input():
@@ -355,3 +352,23 @@ async def test_load_config_rejects_unknown_mcp_disabled_capability(tmp_path: Pat
 
     with pytest.raises(ValidationError):
         await ProxyConfig().load_config(router=None, config_file_path=str(config_path))
+
+
+@pytest.mark.asyncio
+async def test_proxy_config_model_fallbacks_never_becomes_the_sdk_global_fallback_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(litellm, "model_fallbacks", None)
+    config_file: Final = tmp_path / "config.yaml"
+    _ = config_file.write_text(
+        yaml.safe_dump(
+            {
+                "model_list": [{"model_name": "gpt-5.4-nano", "litellm_params": {"model": "openai/gpt-5.4-nano"}}],
+                "litellm_settings": {"model_fallbacks": ["anthropic/claude-haiku-5-5"]},
+            }
+        )
+    )
+
+    _ = await ProxyConfig().load_config(router=None, config_file_path=str(config_file))
+
+    assert litellm.model_fallbacks is None

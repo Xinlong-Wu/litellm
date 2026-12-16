@@ -5,16 +5,19 @@ import re
 import subprocess
 import sys
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, NoReturn, Optional
 
 import pytest
+from psycopg.conninfo import conninfo_to_dict
 
 sys.path.insert(
     0,
-    os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../litellm-proxy-extras")),
+    os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "../../../litellm-proxy-extras")
+    ),
 )
 
 from litellm_proxy_extras.utils import (
@@ -22,7 +25,6 @@ from litellm_proxy_extras.utils import (
     ProxyExtrasDBManager,
     _redact_command_error,
     _redact_credentials,
-    filter_hand_built_spend_logs_index_diff,
     filter_partitioned_spend_logs_diff,
 )
 
@@ -30,7 +32,7 @@ from litellm_proxy_extras.utils import (
 _MIGRATIONS_DIR = os.path.abspath(
     os.path.join(
         os.path.dirname(__file__),
-        "../../../litellm-proxy-extras/litellm_proxy_extras/migrations",
+        "../../../litellm/proxy-extras/litellm_proxy_extras/migrations",
     )
 )
 
@@ -104,12 +106,14 @@ def test_coordination_failure_does_not_label_tls_failures_as_unreachable(
         ),
         (
             "postgresql://u:pw@SSL-primary:5432/db",
-            'connection failed: connection to server at "SSL-primary" (10.0.0.6), port 5432 failed: Connection refused',
+            'connection failed: connection to server at "SSL-primary" (10.0.0.6), port 5432 failed: '
+            "Connection refused",
             "ssl-primary",
         ),
         (
             "postgresql://u:pw@certificate-db.invalid:5432/db",
-            "connection failed: failed to resolve host 'certificate-db.invalid': [Errno -2] Name or service not known",
+            "connection failed: failed to resolve host 'certificate-db.invalid': [Errno -2] "
+            "Name or service not known",
             "certificate-db.invalid",
         ),
     ],
@@ -235,6 +239,7 @@ class TestIdempotentErrorDetection:
         error_message = "constraint 'fk_user_id' already exists"
         assert ProxyExtrasDBManager._is_idempotent_error(error_message) is True
 
+
     def test_is_idempotent_error_case_insensitive(self):
         """Test that idempotent error detection is case insensitive"""
         error_message = "COLUMN 'ID' ALREADY EXISTS"
@@ -275,7 +280,9 @@ class TestErrorClassificationPriority:
 
 def _get_all_migrations():
     """Return (migration_name, sql_content) pairs for all migrations."""
-    migration_files = sorted(glob.glob(os.path.join(_MIGRATIONS_DIR, "*/migration.sql")))
+    migration_files = sorted(
+        glob.glob(os.path.join(_MIGRATIONS_DIR, "*/migration.sql"))
+    )
     results = []
     for path in migration_files:
         migration_name = os.path.basename(os.path.dirname(path))
@@ -287,24 +294,22 @@ def _get_all_migrations():
 _LINE_COMMENT = re.compile(r"--.*$")
 _BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 
-_PRE_GUARD_MIGRATIONS = frozenset(
-    {
-        "20260331000000_add_prompt_environment_and_created_by",
-        "20260418000000_add_adaptive_router_tables",
-        "20260429161855_workflow_runs_tables",
-        "20260605182307_add_timeout_to_mcp_server_table",
-        "20260626120000_add_mcp_tool_search_enabled",
-        "20260629000000_add_max_concurrent_requests_to_mcp_server_table",
-        "20260710000000_add_dcr_bridge_to_mcp_server_table",
-        "20260713230852_add_key_type_to_litellm_verification_token",
-        "20260811172448_add_shadow_eval",
-        "20260813180408_add_shadow_eval_direction",
-        "20260814000000_add_proxy_worker_heartbeat",
-        "20260817143646_add_daily_guardrail_usage_units",
-        "20260818224500_add_shadow_eval_stopped_by",
-        "20260819000000_shadow_eval_max_budget",
-    }
-)
+_PRE_GUARD_MIGRATIONS = frozenset({
+    "20260331000000_add_prompt_environment_and_created_by",
+    "20260418000000_add_adaptive_router_tables",
+    "20260429161855_workflow_runs_tables",
+    "20260605182307_add_timeout_to_mcp_server_table",
+    "20260626120000_add_mcp_tool_search_enabled",
+    "20260629000000_add_max_concurrent_requests_to_mcp_server_table",
+    "20260710000000_add_dcr_bridge_to_mcp_server_table",
+    "20260713230852_add_key_type_to_litellm_verification_token",
+    "20260811172448_add_shadow_eval",
+    "20260813180408_add_shadow_eval_direction",
+    "20260814000000_add_proxy_worker_heartbeat",
+    "20260817143646_add_daily_guardrail_usage_units",
+    "20260818224500_add_shadow_eval_stopped_by",
+    "20260819000000_shadow_eval_max_budget",
+})
 
 
 def _blanked_block_comments(sql):
@@ -333,7 +338,9 @@ def _guarded_migrations(all_migrations):
     ones that predate these rules cannot be edited without breaking `migrate deploy`
     for existing installs; they are named once, and the rules bind everything after.
     """
-    return [(name, sql) for name, sql in all_migrations if name not in _PRE_GUARD_MIGRATIONS]
+    return [
+        (name, sql) for name, sql in all_migrations if name not in _PRE_GUARD_MIGRATIONS
+    ]
 
 
 class TestMigrationSQLIdempotency:
@@ -347,7 +354,10 @@ class TestMigrationSQLIdempotency:
     @pytest.fixture(scope="class")
     def all_migrations(self):
         migrations = _get_all_migrations()
-        assert len(migrations) > 0, f"No migrations found. Check that _MIGRATIONS_DIR ({_MIGRATIONS_DIR}) is correct."
+        assert len(migrations) > 0, (
+            f"No migrations found. "
+            f"Check that _MIGRATIONS_DIR ({_MIGRATIONS_DIR}) is correct."
+        )
         return migrations
 
     def test_create_table_uses_if_not_exists(self, all_migrations):
@@ -355,11 +365,17 @@ class TestMigrationSQLIdempotency:
         violations = []
         for migration_name, sql in _guarded_migrations(all_migrations):
             for line_num, line in _statements(sql):
-                if re.search(r"CREATE\s+TABLE\s+", line, re.IGNORECASE) and not re.search(
+                if re.search(
+                    r"CREATE\s+TABLE\s+", line, re.IGNORECASE
+                ) and not re.search(
                     r"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS", line, re.IGNORECASE
                 ):
                     violations.append(f"  {migration_name}:{line_num}: {line.strip()}")
-        assert not violations, "CREATE TABLE without IF NOT EXISTS found in migrations:\n" + "\n".join(violations)
+        assert (
+            not violations
+        ), "CREATE TABLE without IF NOT EXISTS found in migrations:\n" + "\n".join(
+            violations
+        )
 
     def test_add_column_uses_if_not_exists(self, all_migrations):
         """ADD COLUMN statements must use IF NOT EXISTS"""
@@ -370,23 +386,34 @@ class TestMigrationSQLIdempotency:
                     r"ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS", line, re.IGNORECASE
                 ):
                     violations.append(f"  {migration_name}:{line_num}: {line.strip()}")
-        assert not violations, "ADD COLUMN without IF NOT EXISTS found in recent migrations:\n" + "\n".join(violations)
+        assert not violations, (
+            "ADD COLUMN without IF NOT EXISTS found in recent migrations:\n"
+            + "\n".join(violations)
+        )
 
     def test_drop_column_uses_if_exists(self, all_migrations):
         """DROP COLUMN statements must use IF EXISTS"""
         violations = []
         for migration_name, sql in _guarded_migrations(all_migrations):
             for line_num, line in _statements(sql):
-                if re.search(r"DROP\s+COLUMN\s+", line, re.IGNORECASE) and not re.search(
+                if re.search(
+                    r"DROP\s+COLUMN\s+", line, re.IGNORECASE
+                ) and not re.search(
                     r"DROP\s+COLUMN\s+IF\s+EXISTS", line, re.IGNORECASE
                 ):
                     violations.append(f"  {migration_name}:{line_num}: {line.strip()}")
-        assert not violations, "DROP COLUMN without IF EXISTS found in recent migrations:\n" + "\n".join(violations)
+        assert (
+            not violations
+        ), "DROP COLUMN without IF EXISTS found in recent migrations:\n" + "\n".join(
+            violations
+        )
 
     _DROP_COLUMN_ALLOWLIST = {
         "20250918083359_drop_spec_version_column_from_mcp_table",
         "20260213170952_access_group_change_to_model_name",
         "20260224203854_add_agent_object_permissions_table",
+        "20261113120000_drop_customer_budget_reset_at",
+        "20261113130000_customer_hierarchy_schema_cleanup",
     }
 
     def test_no_drop_column_statements(self, all_migrations):
@@ -399,7 +426,11 @@ class TestMigrationSQLIdempotency:
             for line_num, line in _statements(sql):
                 if re.search(r"DROP\s+COLUMN", line, re.IGNORECASE):
                     violations.append(f"  {migration_name}:{line_num}: {line.strip()}")
-        assert not violations, "DROP COLUMN found in migrations (destructive, not allowed):\n" + "\n".join(violations)
+        assert (
+            not violations
+        ), "DROP COLUMN found in migrations (destructive, not allowed):\n" + "\n".join(
+            violations
+        )
 
     def test_drop_index_uses_if_exists(self, all_migrations):
         """DROP INDEX statements must use IF EXISTS"""
@@ -410,21 +441,28 @@ class TestMigrationSQLIdempotency:
                     r"DROP\s+INDEX\s+IF\s+EXISTS", line, re.IGNORECASE
                 ):
                     violations.append(f"  {migration_name}:{line_num}: {line.strip()}")
-        assert not violations, "DROP INDEX without IF EXISTS found in recent migrations:\n" + "\n".join(violations)
+        assert (
+            not violations
+        ), "DROP INDEX without IF EXISTS found in recent migrations:\n" + "\n".join(
+            violations
+        )
 
     def test_create_index_uses_if_not_exists(self, all_migrations):
         """CREATE INDEX statements must use IF NOT EXISTS"""
         violations = []
         for migration_name, sql in _guarded_migrations(all_migrations):
             for line_num, line in _statements(sql):
-                if re.search(r"CREATE\s+(?:UNIQUE\s+)?INDEX\s+", line, re.IGNORECASE) and not re.search(
+                if re.search(
+                    r"CREATE\s+(?:UNIQUE\s+)?INDEX\s+", line, re.IGNORECASE
+                ) and not re.search(
                     r"CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:CONCURRENTLY\s+)?IF\s+NOT\s+EXISTS",
                     line,
                     re.IGNORECASE,
                 ):
                     violations.append(f"  {migration_name}:{line_num}: {line.strip()}")
-        assert not violations, "CREATE INDEX without IF NOT EXISTS found in recent migrations:\n" + "\n".join(
-            violations
+        assert not violations, (
+            "CREATE INDEX without IF NOT EXISTS found in recent migrations:\n"
+            + "\n".join(violations)
         )
 
     def test_rename_column_is_guarded(self, all_migrations):
@@ -437,10 +475,14 @@ class TestMigrationSQLIdempotency:
                     in_do_block = True
                 if re.search(r"END\s+\$\$", line, re.IGNORECASE):
                     in_do_block = False
-                if re.search(r"RENAME\s+COLUMN\s+", line, re.IGNORECASE) and not in_do_block:
+                if (
+                    re.search(r"RENAME\s+COLUMN\s+", line, re.IGNORECASE)
+                    and not in_do_block
+                ):
                     violations.append(f"  {migration_name}:{line_num}: {line.strip()}")
-        assert not violations, "RENAME COLUMN without DO $$ IF EXISTS guard found in migrations:\n" + "\n".join(
-            violations
+        assert not violations, (
+            "RENAME COLUMN without DO $$ IF EXISTS guard found in migrations:\n"
+            + "\n".join(violations)
         )
 
     def test_add_constraint_is_guarded(self, all_migrations):
@@ -453,10 +495,14 @@ class TestMigrationSQLIdempotency:
                     in_do_block = True
                 if re.search(r"END\s+\$\$", line, re.IGNORECASE):
                     in_do_block = False
-                if re.search(r"ADD\s+CONSTRAINT\s+", line, re.IGNORECASE) and not in_do_block:
+                if (
+                    re.search(r"ADD\s+CONSTRAINT\s+", line, re.IGNORECASE)
+                    and not in_do_block
+                ):
                     violations.append(f"  {migration_name}:{line_num}: {line.strip()}")
-        assert not violations, "ADD CONSTRAINT without DO $$ IF NOT EXISTS guard found in migrations:\n" + "\n".join(
-            violations
+        assert not violations, (
+            "ADD CONSTRAINT without DO $$ IF NOT EXISTS guard found in migrations:\n"
+            + "\n".join(violations)
         )
 
     def test_drop_constraint_is_guarded(self, all_migrations):
@@ -469,10 +515,14 @@ class TestMigrationSQLIdempotency:
                     in_do_block = True
                 if re.search(r"END\s+\$\$", line, re.IGNORECASE):
                     in_do_block = False
-                if re.search(r"DROP\s+CONSTRAINT\s+", line, re.IGNORECASE) and not in_do_block:
+                if (
+                    re.search(r"DROP\s+CONSTRAINT\s+", line, re.IGNORECASE)
+                    and not in_do_block
+                ):
                     violations.append(f"  {migration_name}:{line_num}: {line.strip()}")
-        assert not violations, "DROP CONSTRAINT without DO $$ IF EXISTS guard found in migrations:\n" + "\n".join(
-            violations
+        assert not violations, (
+            "DROP CONSTRAINT without DO $$ IF EXISTS guard found in migrations:\n"
+            + "\n".join(violations)
         )
 
 
@@ -506,7 +556,7 @@ class TestMigrationGuardScope:
             "/*\n"
             "  Warnings:\n"
             "\n"
-            '  - You are about to CREATE TABLE "Foo" and ADD COLUMN "bar".\n'
+            "  - You are about to CREATE TABLE \"Foo\" and ADD COLUMN \"bar\".\n"
             "\n"
             "*/\n"
             'CREATE TABLE IF NOT EXISTS "Foo" (id TEXT);\n'
@@ -574,7 +624,7 @@ DROP TABLE "LiteLLM_SpendLogs_legacy";
 
 
 class TestPartitionedSpendLogsDriftFilter:
-    """A doc-partitioned LiteLLM_SpendLogs (db_scripts/partition_spend_logs.sql) has a
+    """A doc-partitioned LiteLLM_SpendLogs (litellm/scripts/db/partition_spend_logs.sql) has a
     composite primary key that schema.prisma cannot express, so `prisma migrate diff`
     emits a primary-key rewrite that Postgres rejects, aborting the whole drift script
     before its legitimate statements run."""
@@ -615,14 +665,16 @@ class _FakeCompleted:
 
 
 class TestResolveAllMigrationsLedger:
-    def _run(self, monkeypatch, tmp_path, partitioned, execute_fails, drift_sql=_PARTITIONED_DRIFT_SQL):
+    def _run(self, monkeypatch, tmp_path, partitioned, execute_fails):
         import subprocess as subprocess_module
 
         import litellm_proxy_extras.utils as utils_module
 
         monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@localhost:5432/db")
         monkeypatch.delenv("DIRECT_URL", raising=False)
-        monkeypatch.setattr(ProxyExtrasDBManager, "spend_logs_is_partitioned", staticmethod(lambda: partitioned))
+        monkeypatch.setattr(
+            ProxyExtrasDBManager, "spend_logs_is_partitioned", staticmethod(lambda: partitioned)
+        )
         monkeypatch.setattr(
             ProxyExtrasDBManager,
             "_get_migration_names",
@@ -633,7 +685,7 @@ class TestResolveAllMigrationsLedger:
         def fake_run(cmd, **kwargs):
             calls.append(cmd)
             if "diff" in cmd:
-                kwargs["stdout"].write(drift_sql)
+                kwargs["stdout"].write(_PARTITIONED_DRIFT_SQL)
                 return _FakeCompleted()
             if "execute" in cmd:
                 executed_sql = open(cmd[cmd.index("--file") + 1]).read()
@@ -674,59 +726,6 @@ class TestResolveAllMigrationsLedger:
         calls = self._run(monkeypatch, tmp_path, partitioned=False, execute_fails=False)
         assert self._executed_sql(calls) == _PARTITIONED_DRIFT_SQL
 
-    @pytest.mark.parametrize("partitioned", [False, True])
-    def test_hand_built_spend_logs_indexes_never_reach_the_database(self, monkeypatch, tmp_path, partitioned):
-        calls = self._run(
-            monkeypatch, tmp_path, partitioned=partitioned, execute_fails=False, drift_sql=_HAND_BUILT_INDEX_DRIFT_SQL
-        )
-        executed_sql = self._executed_sql(calls)
-        assert "LiteLLM_SpendLogs_litellm_call_id_idx" not in executed_sql
-        assert "LiteLLM_SpendLogs_api_key_startTime_idx" not in executed_sql
-        assert 'CREATE INDEX "LiteLLM_TeamTable_name_idx" ON "LiteLLM_TeamTable"("name");' in executed_sql
-
-    def test_drift_of_only_hand_built_indexes_executes_nothing(self, monkeypatch, tmp_path):
-        calls = self._run(
-            monkeypatch, tmp_path, partitioned=False, execute_fails=False, drift_sql=_ONLY_HAND_BUILT_INDEXES_DRIFT_SQL
-        )
-        assert not any(isinstance(c, list) and "execute" in c for c in calls)
-        assert len(self._resolved(calls)) == 1
-
-
-_ONLY_HAND_BUILT_INDEXES_DRIFT_SQL = """-- CreateIndex
-CREATE INDEX "LiteLLM_SpendLogs_litellm_call_id_idx" ON "LiteLLM_SpendLogs"("litellm_call_id");
-
--- CreateIndex
-CREATE INDEX "LiteLLM_SpendLogs_api_key_startTime_idx" ON "LiteLLM_SpendLogs"("api_key", "startTime");
-"""
-
-_HAND_BUILT_INDEX_DRIFT_SQL = (
-    _ONLY_HAND_BUILT_INDEXES_DRIFT_SQL
-    + """
--- CreateIndex
-CREATE INDEX "LiteLLM_TeamTable_name_idx" ON "LiteLLM_TeamTable"("name");
-"""
-)
-
-
-class TestHandBuiltSpendLogsIndexDriftFilter:
-    @pytest.mark.parametrize(
-        "statement",
-        [
-            'CREATE INDEX "LiteLLM_SpendLogs_litellm_call_id_idx" ON "LiteLLM_SpendLogs"("litellm_call_id")',
-            'CREATE INDEX CONCURRENTLY IF NOT EXISTS "LiteLLM_SpendLogs_litellm_call_id_idx" ON "LiteLLM_SpendLogs"("litellm_call_id")',
-            'create index if not exists "LiteLLM_SpendLogs_api_key_startTime_idx" on "LiteLLM_SpendLogs"("api_key", "startTime")',
-        ],
-    )
-    def test_hand_built_index_creation_is_removed(self, statement):
-        assert filter_hand_built_spend_logs_index_diff(f"-- CreateIndex\n{statement};\n") == ""
-
-    def test_other_spend_logs_indexes_and_statements_are_kept_verbatim(self):
-        kept = (
-            'CREATE INDEX "LiteLLM_SpendLogs_session_id_idx" ON "LiteLLM_SpendLogs"("session_id");\n'
-            'ALTER TABLE "LiteLLM_BudgetTable" ADD COLUMN     "updated_by" TEXT;\n'
-        )
-        assert filter_hand_built_spend_logs_index_diff(kept) == kept
-
 
 class TestPartitionedSpendLogsPushGuard:
     def _forbid_subprocess(self, monkeypatch):
@@ -738,14 +737,18 @@ class TestPartitionedSpendLogsPushGuard:
         monkeypatch.setattr(utils_module.prisma_toolchain, "run_prisma", fail_run)
 
     def test_v1_db_push_fails_fast_with_guidance(self, monkeypatch):
-        monkeypatch.setattr(ProxyExtrasDBManager, "spend_logs_is_partitioned", staticmethod(lambda: True))
+        monkeypatch.setattr(
+            ProxyExtrasDBManager, "spend_logs_is_partitioned", staticmethod(lambda: True)
+        )
         self._forbid_subprocess(monkeypatch)
         with pytest.raises(RuntimeError) as err:
             ProxyExtrasDBManager._run_migrations(use_migrate=False, use_v2_resolver=False)
         assert str(err.value) == PARTITIONED_SPEND_LOGS_PUSH_ERROR
 
     def test_v2_db_push_fails_fast_with_guidance(self, monkeypatch):
-        monkeypatch.setattr(ProxyExtrasDBManager, "spend_logs_is_partitioned", staticmethod(lambda: True))
+        monkeypatch.setattr(
+            ProxyExtrasDBManager, "spend_logs_is_partitioned", staticmethod(lambda: True)
+        )
         self._forbid_subprocess(monkeypatch)
         with pytest.raises(RuntimeError) as err:
             ProxyExtrasDBManager._setup_database_v2(use_migrate=False)
@@ -780,7 +783,7 @@ class TestLensRenamePendingCheck:
 
         monkeypatch.setenv("DATABASE_URL", self._DATABASE_URL)
 
-        def refuse(conninfo: str, *, connect_timeout: int, autocommit: bool) -> NoReturn:
+        def refuse(conninfo: str, *, connect_timeout: int, autocommit: bool, client_encoding: str) -> NoReturn:
             raise psycopg.OperationalError("FATAL:  sorry, too many clients already")
 
         with pytest.raises(RuntimeError) as err:
@@ -797,7 +800,9 @@ class TestLensRenamePendingCheck:
         with pytest.raises(psycopg.Error) as libpq:
             psycopg.connect(database_url, connect_timeout=10, autocommit=True)
 
-        def raise_libpq_error(conninfo: str, *, connect_timeout: int, autocommit: bool) -> NoReturn:
+        def raise_libpq_error(
+            conninfo: str, *, connect_timeout: int, autocommit: bool, client_encoding: str
+        ) -> NoReturn:
             raise libpq.value
 
         with pytest.raises(RuntimeError) as err:
@@ -809,13 +814,45 @@ class TestLensRenamePendingCheck:
         monkeypatch.setenv("DATABASE_URL", self._DATABASE_URL)
         executed: Final[list[tuple[str, tuple[str]]]] = []
 
-        def legacy_tables_present(conninfo: str, *, connect_timeout: int, autocommit: bool) -> _FakePsycopgConn:
+        def legacy_tables_present(
+            conninfo: str, *, connect_timeout: int, autocommit: bool, client_encoding: str
+        ) -> _FakePsycopgConn:
             return _FakePsycopgConn(executed)
 
         with pytest.raises(RuntimeError) as err:
             ProxyExtrasDBManager.raise_if_lens_rename_pending(connect=legacy_tables_present)
         assert str(err.value).startswith("Legacy Lens tables exist.")
         assert executed[0][1] == ("public",)
+
+
+class TestCustomerMemberBudgetRenamePendingCheck:
+    _DATABASE_URL: Final = "postgresql://litellm:hunter2@localhost:5432/litellm?schema=tenant_a"
+
+    def test_a_leftover_budget_template_id_column_refuses_the_push(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("DATABASE_URL", self._DATABASE_URL)
+        executed: Final[list[tuple[str, tuple[str]]]] = []
+
+        def legacy_column_present(
+            conninfo: str, *, connect_timeout: int, autocommit: bool, client_encoding: str
+        ) -> _FakePsycopgConn:
+            return _FakePsycopgConn(executed)
+
+        with pytest.raises(RuntimeError) as err:
+            ProxyExtrasDBManager.raise_if_customer_member_budget_rename_pending(connect=legacy_column_present)
+        assert "20261112120000_rename_customer_member_budget_columns" in str(err.value)
+        assert executed[0][1] == ("tenant_a",)
+
+    def test_an_unreachable_database_refuses_the_push(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import psycopg
+
+        monkeypatch.setenv("DATABASE_URL", self._DATABASE_URL)
+
+        def refuse(conninfo: str, *, connect_timeout: int, autocommit: bool, client_encoding: str) -> NoReturn:
+            raise psycopg.OperationalError("FATAL:  sorry, too many clients already")
+
+        with pytest.raises(RuntimeError) as err:
+            ProxyExtrasDBManager.raise_if_customer_member_budget_rename_pending(connect=refuse)
+        assert "FATAL:  sorry, too many clients already" in str(err.value)
 
 
 class TestSpendLogsPartitionDetectionSchemaScope:
@@ -837,7 +874,9 @@ class TestSpendLogsPartitionDetectionSchemaScope:
         return executed[0]
 
     def test_lookup_is_scoped_to_the_schema_url_param(self, monkeypatch):
-        query, params = self._detect(monkeypatch, "postgresql://u:p@localhost:5432/db?schema=tenant_a")
+        query, params = self._detect(
+            monkeypatch, "postgresql://u:p@localhost:5432/db?schema=tenant_a"
+        )
         assert "pg_namespace" in query
         assert "n.nspname = %s" in query
         assert params == ("tenant_a",)
@@ -869,7 +908,9 @@ class TestSpendLogsPartitionDetectionMissingPsycopg:
         monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@localhost:5432/db")
         with caplog.at_level("WARNING", logger="litellm_proxy_extras"):
             ProxyExtrasDBManager.spend_logs_is_partitioned()
-        assert any("psycopg is not installed" in record.message for record in caplog.records)
+        assert any(
+            "psycopg is not installed" in record.message for record in caplog.records
+        )
 
 
 _ATTEMPT_BUDGET = 4
@@ -1041,8 +1082,9 @@ class _MigrateDeployHarness:
 
         import litellm_proxy_extras.utils as utils_module
 
-        self.deploy_calls = []
+        self.deploy_calls: list[Sequence[str]] = []
         self.deploy_environments = []
+        self.deploy_prisma_environments: list[dict[str, str]] = []
         self.resolved = []
         self.rolled_back = []
         self.sleeps = []
@@ -1065,6 +1107,7 @@ class _MigrateDeployHarness:
         monkeypatch.setattr(utils_module.time, "sleep", self.sleeps.append)
 
         self.baseline_succeeds = True
+        self.on_deploy: Callable[[str], None] = lambda database_url: None
 
     def _fake_baseline(self, *args, **kwargs):
         self.baselines += 1
@@ -1078,10 +1121,12 @@ class _MigrateDeployHarness:
             return self._outcomes.pop(0)
         raise AssertionError("prisma migrate deploy called more times than scripted")
 
-    def _fake_run(self, cmd, **kwargs):
+    def _fake_run(self, cmd: Sequence[str], *, env: Mapping[str, str], **kwargs: object):
         if cmd[1:] == ["migrate", "deploy"]:
             self.deploy_calls.append(cmd)
-            self.deploy_environments.append(kwargs["env"].get("DATABASE_URL", ""))
+            self.deploy_environments.append(env.get("DATABASE_URL", ""))
+            self.on_deploy(env.get("DATABASE_URL", ""))
+            self.deploy_prisma_environments.append(dict(env))
             outcome = self._next_outcome()
             if outcome == "ok":
                 return _FakeCompleted()
@@ -1188,7 +1233,92 @@ class TestConcurrentP3009Recovery:
         assert len(harness.deploy_calls) == 1
 
 
+def _session_name(database_url: str) -> str:
+    from urllib.parse import parse_qsl, urlsplit
+
+    names: Final = tuple(value for key, value in parse_qsl(urlsplit(database_url).query) if key == "application_name")
+    assert len(names) == 1, database_url
+    return names[0]
+
+
+def _without_session_name(database_url: str) -> str:
+    return re.sub(r"[?&]application_name=litellm-migrate-[0-9a-f]+$", "", database_url)
+
+
+def test_tagged_environment_replaces_the_application_name_and_keeps_every_other_parameter() -> None:
+    from litellm_proxy_extras.migration_lock import tagged_environment
+
+    tagged: Final = tagged_environment(
+        {
+            "DATABASE_URL": "postgresql://u:p%40ss@db:5432/x?schema=tenant&application_name=litellm-prisma"
+            "&options=-c%20lock_timeout%3D5000",
+            "PRISMA_OFFLINE_MODE": "true",
+        },
+        "litellm-migrate-abc",
+    )
+
+    assert tagged == {
+        "DATABASE_URL": "postgresql://u:p%40ss@db:5432/x?schema=tenant&options=-c%20lock_timeout%3D5000"
+        "&application_name=litellm-migrate-abc",
+        "PRISMA_OFFLINE_MODE": "true",
+    }
+
+
+def test_tagged_environment_without_a_database_url_is_unchanged() -> None:
+    from litellm_proxy_extras.migration_lock import tagged_environment
+
+    environment: Final = {"PRISMA_OFFLINE_MODE": "true"}
+
+    assert tagged_environment(environment, "litellm-migrate-abc") is environment
+
+
 class TestMigrateDeployAttemptAccounting:
+    def test_a_deploy_killed_at_its_time_limit_has_its_own_sessions_rolled_back_before_the_retry(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        database_url: Final = "postgresql://u:p@localhost:9/x"
+        harness: Final = _MigrateDeployHarness(
+            monkeypatch,
+            tmp_path,
+            ["timeout", "timeout", "ok"],
+            ledger=_FakeLedger(at_error=(), after_peer=()),
+            database_url=database_url,
+            prisma_env={"DATABASE_URL": database_url},
+        )
+        events: Final[list[str]] = []
+        harness.on_deploy = lambda url: events.append(f"deploy {_session_name(url)}")
+
+        while not ProxyExtrasDBManager._run_database_v2(
+            use_migrate=True,
+            roll_back_killed=lambda session_name, attempt_started: events.append(f"roll back {session_name}"),
+        ):
+            continue
+
+        first, second, third = (_session_name(url) for url in harness.deploy_environments)
+        assert len({first, second, third}) == 3, "each attempt needs its own session name"
+        assert events == [
+            f"deploy {first}",
+            f"roll back {first}",
+            f"deploy {second}",
+            f"roll back {second}",
+            f"deploy {third}",
+        ]
+
+    def test_a_deploy_that_fails_on_its_own_is_not_rolled_back_as_killed(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        harness: Final = _MigrateDeployHarness(monkeypatch, tmp_path, [_P3005_STDERR, "ok"])
+        killed: Final[list[str]] = []
+
+        while not ProxyExtrasDBManager._run_database_v2(
+            use_migrate=True,
+            baseline_existing=harness._fake_baseline,
+            roll_back_killed=lambda session_name, attempt_started: killed.append(session_name),
+        ):
+            continue
+
+        assert killed == []
+
     def test_migrate_deploy_does_not_add_startup_options_to_a_pooled_url(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
@@ -1206,7 +1336,7 @@ class TestMigrateDeployAttemptAccounting:
 
         assert harness.run() is True
         received_url: Final = harness.deploy_environments[0]
-        assert received_url == pooled_url
+        assert _without_session_name(received_url) == pooled_url
         assert all(key != "options" for key, _ in parse_qsl(urlsplit(received_url).query))
 
     def test_a_push_created_database_finishes_bootstrapping(self, monkeypatch, tmp_path):
@@ -1392,7 +1522,8 @@ class TestMigrationLockTimeoutRecovery:
 
 class TestLogMigrationLockHolders:
     _MIGRATION_SQL = (
-        '-- AlterTable\nALTER TABLE "LiteLLM_SpendLogs" ADD COLUMN IF NOT EXISTS "created_at" TIMESTAMP(3);\n'
+        "-- AlterTable\n"
+        'ALTER TABLE "LiteLLM_SpendLogs" ADD COLUMN IF NOT EXISTS "created_at" TIMESTAMP(3);\n'
     )
 
     def _migration_file(self, tmp_path: Path) -> None:
@@ -1487,7 +1618,7 @@ def test_migration_completion_requires_a_matching_successful_script(steps, logs,
     from litellm_proxy_extras.migration_recovery import MigrationProgress
 
     progress = MigrationProgress(hashlib.sha256(b"CREATE TABLE item (id int);").hexdigest(), steps, logs)
-    assert progress.confirms_completion(script) is expected
+    assert progress.confirms_completion(frozenset({hashlib.sha256(script).hexdigest()})) is expected
 
 
 def test_prisma_lock_waiting_has_its_own_deadline():
@@ -1537,7 +1668,11 @@ class TestJWTKeyMappingCascade:
         """schema.prisma must declare onDelete: Cascade on the mapping relation
         so the generated client and DB agree."""
         schema_paths = glob.glob(
-            os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../**/schema.prisma")),
+            os.path.abspath(
+                os.path.join(
+                    os.path.dirname(__file__), "../../../**/schema.prisma"
+                )
+            ),
             recursive=True,
         )
         declaring = tuple(
@@ -1557,8 +1692,10 @@ class TestJWTKeyMappingCascade:
                 "(issue #33702)"
             )
             assert "onDelete: Cascade" in match.group(1), (
-                f"{path} must declare onDelete: Cascade on the JWT key mapping relation (issue #33702)"
+                f"{path} must declare onDelete: Cascade on the JWT key mapping "
+                "relation (issue #33702)"
             )
+
 
 
 class TestStripPrismaQueryParams:
@@ -1692,6 +1829,14 @@ class TestStripPrismaQueryParams:
             "sslkey": "/client.key",
         }
 
+    def test_a_unix_socket_host_query_param_reaches_libpq(self) -> None:
+        url: Final = "postgresql://u:p@localhost/litellm?host=/cloudsql/project:region:instance&connection_limit=10"
+
+        conninfo: Final = conninfo_to_dict(ProxyExtrasDBManager._strip_prisma_query_params(url))
+
+        assert conninfo["host"] == "/cloudsql/project:region:instance"
+        assert "connection_limit" not in conninfo
+
     def test_an_explicit_sslrootcert_wins_over_the_prisma_sslcert(self):
         url = "postgresql://writer/db?sslmode=require&sslrootcert=/ca.pem&sslcert=/pinned.pem&sslaccept=strict"
 
@@ -1727,9 +1872,7 @@ class TestBuildRequestLogIndexes:
 
         return record
 
-    def test_the_build_gets_the_direct_url_without_prisma_params_and_the_prisma_schema(
-        self, monkeypatch, builds, build
-    ):
+    def test_the_build_gets_the_direct_url_without_prisma_params_and_the_prisma_schema(self, monkeypatch, builds, build):
         monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@pooler:6543/db?schema=tenant&pgbouncer=true")
         monkeypatch.setenv("DIRECT_URL", "postgresql://u:p@primary:5432/db?connection_limit=1")
 
@@ -1877,9 +2020,26 @@ class TestV1MigrationFailuresLogAtError:
         deploy_timeout: bool = False,
         diff_stderr: Optional[str] = None,
         database_url: Optional[str] = None,
+        member_budget_rename_pending: bool = False,
     ) -> tuple[bool, list[list[str]], list[int]]:
         import litellm_proxy_extras.utils as utils_module
 
+        class _MemberColumnCheck:
+            def __enter__(self) -> "_MemberColumnCheck":
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                return None
+
+            def execute(self, query: str, params: tuple[str]) -> "_MemberColumnCheck":
+                return self
+
+            def fetchone(self) -> tuple[int] | None:
+                return (1,) if member_budget_rename_pending else None
+
+        monkeypatch.setattr(
+            "psycopg.connect", lambda conninfo, *, connect_timeout, autocommit, client_encoding: _MemberColumnCheck()
+        )
         calls: Final[list[list[str]]] = []
         killed_pids: Final[list[int]] = []
 
@@ -1942,8 +2102,12 @@ class TestV1MigrationFailuresLogAtError:
         else:
             monkeypatch.setenv("DATABASE_URL", database_url)
         monkeypatch.setenv("LITELLM_MIGRATION_DIR", str(migration_dir))
-        monkeypatch.setattr(utils_module.prisma_toolchain.subprocess, "Popen", _FakePrismaPopen)
-        monkeypatch.setattr(utils_module.prisma_toolchain.os, "killpg", lambda pid, sig: killed_pids.append(pid))
+        monkeypatch.setattr(
+            utils_module.prisma_toolchain.subprocess, "Popen", _FakePrismaPopen
+        )
+        monkeypatch.setattr(
+            utils_module.prisma_toolchain.os, "killpg", lambda pid, sig: killed_pids.append(pid)
+        )
         monkeypatch.setattr(utils_module.time, "sleep", lambda seconds: None)
 
         succeeded: Final = ProxyExtrasDBManager._run_migrations(use_migrate=True, use_v2_resolver=False)
@@ -1966,7 +2130,9 @@ class TestV1MigrationFailuresLogAtError:
     ) -> None:
         stderr: Final = "Error: P1001: Can't reach database server at db:5432"
         with caplog.at_level(logging.ERROR, logger="litellm_proxy_extras"):
-            succeeded, calls, _ = self._run_v1_migrations(monkeypatch, tmp_path, deploy_stderr=stderr)
+            succeeded, calls, _ = self._run_v1_migrations(
+                monkeypatch, tmp_path, deploy_stderr=stderr
+            )
 
         assert succeeded is False
         assert self._deploy_call_count(calls) == 4
@@ -1983,7 +2149,10 @@ class TestV1MigrationFailuresLogAtError:
         assert succeeded is False
         assert self._deploy_call_count(calls) == 4
         messages: Final = self._error_messages(caplog)
-        assert any("20260921190000_agent_identity" in message and "is duplicated" in message for message in messages)
+        assert any(
+            "20260921190000_agent_identity" in message and "is duplicated" in message
+            for message in messages
+        )
         assert any(
             "The process failed to execute" in message and "Retrying... (3 attempts left)" in message
             for message in messages
@@ -2028,10 +2197,14 @@ class TestV1MigrationFailuresLogAtError:
             def communicate(self, timeout: Optional[float] = None) -> tuple[str, str]:
                 return "", "Error: P3018 unclassified"
 
-        monkeypatch.setattr(utils_module.prisma_toolchain.subprocess, "Popen", _FakePrismaPopen)
+        monkeypatch.setattr(
+            utils_module.prisma_toolchain.subprocess, "Popen", _FakePrismaPopen
+        )
 
         try:
-            succeeded: Final = ProxyExtrasDBManager._run_migrations(use_migrate=True, use_v2_resolver=False)
+            succeeded: Final = ProxyExtrasDBManager._run_migrations(
+                use_migrate=True, use_v2_resolver=False
+            )
         except TypeError as error:
             pytest.fail(
                 f"_run_migrations raised TypeError after {len(calls)} Popen calls: {error}",
@@ -2047,7 +2220,9 @@ class TestV1MigrationFailuresLogAtError:
         from litellm_proxy_extras.prisma_toolchain import PRISMA_MIGRATE_DEPLOY_TIMEOUT_ENV_VAR
 
         with caplog.at_level(logging.ERROR, logger="litellm_proxy_extras"):
-            succeeded, calls, killed_pids = self._run_v1_migrations(monkeypatch, tmp_path, deploy_timeout=True)
+            succeeded, calls, killed_pids = self._run_v1_migrations(
+                monkeypatch, tmp_path, deploy_timeout=True
+            )
 
         assert succeeded is False
         assert self._deploy_call_count(calls) == 4
@@ -2071,6 +2246,19 @@ class TestV1MigrationFailuresLogAtError:
         assert succeeded is True
         assert tuple(calls[0][-2:]) == ("migrate", "deploy")
         assert self._error_messages(caplog) == []
+
+    def test_a_baseline_refuses_while_the_member_budget_rename_is_pending(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        with pytest.raises(RuntimeError) as err:
+            self._run_v1_migrations(
+                monkeypatch,
+                tmp_path,
+                deploy_stderr=_P3005_STDERR,
+                database_url="postgresql://user:pass@db:5432/litellm",
+                member_budget_rename_pending=True,
+            )
+        assert "20261112120000_rename_customer_member_budget_columns" in str(err.value)
 
     def test_a_failed_baseline_recovery_logs_its_stderr_at_error(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
@@ -2269,6 +2457,93 @@ def test_prisma_runs_its_migrations_without_a_session_advisory_lock(environment)
     assert "PRISMA_SCHEMA_DISABLE_ADVISORY_LOCK" not in migration_environment({"PRISMA_OFFLINE_MODE": "true"})
 
 
+@pytest.mark.parametrize("inherited", ({}, {"PRISMA_SCHEMA_DISABLE_ADVISORY_LOCK": "1"}), ids=("unset", "inherited"))
+def test_prisma_keeps_its_own_advisory_lock_when_psycopg_cannot_be_imported(
+    unloadable_psycopg: str, inherited: dict[str, str]
+) -> None:
+    from litellm_proxy_extras.migration_lock import migration_environment
+
+    environment: Final = {
+        "DATABASE_URL": "postgresql://pool/db?schema=tenant&pgbouncer=true",
+        "DIRECT_URL": "postgresql://writer/db?sslmode=require",
+        "PRISMA_OFFLINE_MODE": "true",
+        **inherited,
+    }
+
+    migrated: Final = migration_environment(environment)
+
+    assert "PRISMA_SCHEMA_DISABLE_ADVISORY_LOCK" not in migrated
+    assert migrated["DATABASE_URL"] == "postgresql://writer/db?sslmode=require&schema=tenant"
+    assert migrated["PRISMA_OFFLINE_MODE"] == "true"
+
+
+class TestV2MigrationsWithoutPsycopg:
+    """With psycopg unloadable, deploy runs under Prisma's own lock so the migration job finishes,
+    and any recovery that needs the coordinator connection stops with a clear error."""
+
+    DATABASE_URL: Final = "postgresql://user:secret@pool:5432/litellm?schema=tenant"
+    DIRECT_URL: Final = "postgresql://user:secret@writer:5432/litellm"
+
+    def _harness(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, outcomes: list[str]) -> "_MigrateDeployHarness":
+        prisma_env: Final = {
+            "DATABASE_URL": self.DATABASE_URL,
+            "DIRECT_URL": self.DIRECT_URL,
+            "PRISMA_SCHEMA_DISABLE_ADVISORY_LOCK": "1",
+        }
+        harness: Final = _MigrateDeployHarness(monkeypatch, tmp_path, outcomes, prisma_env=prisma_env)
+        monkeypatch.setenv("DATABASE_URL", self.DATABASE_URL)
+        monkeypatch.setenv("DIRECT_URL", self.DIRECT_URL)
+        return harness
+
+    def test_the_migration_job_succeeds_under_prismas_own_lock(
+        self,
+        unloadable_psycopg: str,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        harness: Final = self._harness(monkeypatch, tmp_path, ["ok"])
+
+        with caplog.at_level(logging.WARNING, logger="litellm_proxy_extras"):
+            finished: Final = ProxyExtrasDBManager.run_migration_job(
+                True, True, setup=ProxyExtrasDBManager._run_migrations
+            )
+
+        assert finished is True
+        assert len(harness.deploy_calls) == 1
+        deployed_with: Final = harness.deploy_prisma_environments[0]
+        assert "PRISMA_SCHEMA_DISABLE_ADVISORY_LOCK" not in deployed_with
+        assert _without_session_name(deployed_with["DATABASE_URL"]) == f"{self.DIRECT_URL}?schema=tenant"
+        warnings: Final = "\n".join(record.getMessage() for record in caplog.records)
+        assert "prisma runs its migrations under its own advisory lock" in warnings
+        assert "skipping the request-log index build" in warnings
+        assert unloadable_psycopg in warnings
+
+    @pytest.mark.parametrize(
+        "stderr",
+        (_P3005_STDERR, _p3009_stderr(_P3009_MIGRATION_NAME, _P3009_STARTED_AT)),
+        ids=("baseline", "completed-migration-recovery"),
+    )
+    def test_recovery_that_needs_the_coordinator_stops_with_a_clear_error(
+        self,
+        unloadable_psycopg: str,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        stderr: str,
+    ) -> None:
+        harness: Final = self._harness(monkeypatch, tmp_path, [stderr])
+
+        with pytest.raises(RuntimeError) as raised:
+            ProxyExtrasDBManager._setup_database_v2(use_migrate=True)
+
+        message: Final = str(raised.value)
+        assert message.startswith(
+            f"The v2 migration coordinator lock needs psycopg, which could not be imported: {unloadable_psycopg}."
+        )
+        assert "secret" not in message
+        assert len(harness.deploy_calls) == 1
+
+
 class TestMigrateDeployRunsUnderTheCoordinatorLock:
     """`prisma migrate deploy` only runs while the injected lock is held, and the lock is
     released again before the resolver handles the outcome, success or failure."""
@@ -2294,9 +2569,9 @@ class TestMigrateDeployRunsUnderTheCoordinatorLock:
         harness = _MigrateDeployHarness(monkeypatch, tmp_path, ["ok"])
         original_run = harness._fake_run
 
-        def run_and_record(cmd, **kwargs):
+        def run_and_record(cmd: Sequence[str], *, env: Mapping[str, str], **kwargs: object):
             events.append("deploy")
-            return original_run(cmd, **kwargs)
+            return original_run(cmd, env=env, **kwargs)
 
         monkeypatch.setattr(utils_module.prisma_toolchain, "run_prisma", run_and_record)
 
@@ -2312,9 +2587,9 @@ class TestMigrateDeployRunsUnderTheCoordinatorLock:
         )
         original_run = harness._fake_run
 
-        def run_and_record(cmd, **kwargs):
+        def run_and_record(cmd: Sequence[str], *, env: Mapping[str, str], **kwargs: object):
             events.append("deploy")
-            return original_run(cmd, **kwargs)
+            return original_run(cmd, env=env, **kwargs)
 
         monkeypatch.setattr(utils_module.prisma_toolchain, "run_prisma", run_and_record)
 
