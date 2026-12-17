@@ -1,4 +1,4 @@
-name: Sync Upstream Release to GHCR
+name: Sync Upstream Release
 
 on:
   schedule:
@@ -6,19 +6,14 @@ on:
   workflow_dispatch:
     inputs:
       upstream_tag:
-        description: "Upstream LiteLLM release tag to build. Leave empty to use the latest release."
+        description: "Upstream LiteLLM release to sync. Leave empty for the latest release."
         required: false
         type: string
-      force_rebuild:
-        description: "Rebuild and push even if the GHCR tag already exists."
-        required: false
-        default: false
-        type: boolean
 
 permissions: {}
 
 concurrency:
-  group: sync-upstream-release-to-ghcr
+  group: sync-upstream-release
   cancel-in-progress: false
 
 env:
@@ -28,11 +23,12 @@ env:
 jobs:
   sync-upstream:
     name: Sync Upstream Release
+    if: github.repository == 'Xinlong-Wu/litellm' && github.ref == 'refs/heads/litellm_internal_staging'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     outputs:
       upstream_tag: ${{ steps.release.outputs.tag }}
-      pr_required: ${{ steps.sync.outputs.pr_required }}
+      downstream_sha: ${{ steps.sync.outputs.downstream_sha }}
     permissions:
       contents: write
       pull-requests: write
@@ -53,8 +49,8 @@ jobs:
             exit 1
           fi
 
-          if ! echo "${tag}" | grep -qE '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'; then
-            echo "::error::Release tag '${tag}' is not a valid Docker tag"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Expected a stable upstream release (vX.Y.Z)"
             exit 1
           fi
 
@@ -127,6 +123,10 @@ jobs:
 
           if git merge-base --is-ancestor "${upstream_commit}" HEAD || [ -n "${synced_commit}" ]; then
             echo "Downstream ${DOWNSTREAM_BRANCH} already contains upstream release ${TAG}."
+            if git show-ref --verify --quiet "refs/tags/${TAG}-downstream"; then
+              echo "Downstream release already tagged; nothing to publish."
+              exit 0
+            fi
           else
             if ! git merge --squash --no-commit "refs/tags/${TAG}"; then
               restore_preserved_paths HEAD
@@ -134,7 +134,7 @@ jobs:
               if [ -z "${remaining_conflicts}" ]; then
                 commit_sync
               else
-                conflict_files="$(echo "${remaining_conflicts}" | sed 's/^/- /')"
+                conflict_files="- ${remaining_conflicts//$'\n'/$'\n- '}"
                 git reset --hard
                 git checkout -B "${sync_branch}" "${upstream_commit}"
                 restore_preserved_paths "origin/${DOWNSTREAM_BRANCH}"
@@ -159,9 +159,7 @@ jobs:
           fi
 
           echo "pr_required=false" >> "${GITHUB_OUTPUT}"
-          echo "branch=${DOWNSTREAM_BRANCH}" >> "${GITHUB_OUTPUT}"
-          echo "commit=${upstream_commit}" >> "${GITHUB_OUTPUT}"
-
+          echo "downstream_sha=$(git rev-parse HEAD)" >> "${GITHUB_OUTPUT}"
 
       - name: Open sync pull request
         if: steps.sync.outputs.pr_required == 'true'
@@ -191,7 +189,7 @@ jobs:
           body="$(cat <<EOF
           ${PR_REASON}
 
-          Resolve or review this PR, merge it into ${DOWNSTREAM_BRANCH}, then rerun the workflow to build and push the Docker image.
+          After merge into ${DOWNSTREAM_BRANCH}, CI will build and test the merge commit, then tag it ${TAG}-downstream.
           EOF
           )"
           if [ -n "${CONFLICT_FILES}" ]; then
@@ -201,7 +199,7 @@ jobs:
           Conflicted files:
           ${CONFLICT_FILES}
 
-          Resolve this PR manually, merge it into ${DOWNSTREAM_BRANCH}, then rerun the workflow to build and push the Docker image.
+          Resolve these conflicts before merging. CI will build and test the merge commit, then tag it ${TAG}-downstream.
           EOF
           )"
           fi
@@ -213,26 +211,13 @@ jobs:
             --title "Sync upstream LiteLLM ${TAG}" \
             --body "${body}"
 
-  checks:
-    name: Checks
+  release:
+    name: Downstream Release
     needs: sync-upstream
-    if: needs.sync-upstream.outputs.pr_required != 'true'
+    if: needs.sync-upstream.outputs.downstream_sha != ''
     permissions:
-      contents: read
-    uses: ./.github/workflows/checks.yml
-    with:
-      ref: litellm_internal_staging
-
-  build-image:
-    name: Build Docker Image
-    needs: [sync-upstream, checks]
-    if: needs.sync-upstream.outputs.pr_required != 'true'
-    permissions:
-      contents: read
-      packages: write
-    uses: ./.github/workflows/build-litellm-docker-image.yml
+      contents: write
+    uses: ./.github/workflows/downstream-release.yml
     with:
       upstream_tag: ${{ needs.sync-upstream.outputs.upstream_tag }}
-      ref: litellm_internal_staging
-      force_rebuild: ${{ github.event_name == 'workflow_dispatch' && inputs.force_rebuild || false }}
-    secrets: inherit
+      downstream_sha: ${{ needs.sync-upstream.outputs.downstream_sha }}
