@@ -14,11 +14,21 @@ ARG PGBOUNCER_SHA256=afd25dd61ee6775d37b40629b87ce08736b3e6955f3057bb212e410fbf2
 
 FROM $UV_IMAGE AS uvbin
 
-FROM $LITELLM_BUILD_IMAGE AS prisma-openssl-builder
+FROM $LITELLM_BUILD_IMAGE AS build-base
+ARG TARGETARCH
+USER root
+RUN echo "https://packages.wolfi.dev/os" > /etc/apk/repositories
+
+FROM build-base AS prisma-openssl-builder
 ARG OPENSSL_VERSION=3.5.9
 ARG OPENSSL_SHA256=603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a
 USER root
-RUN apk add --no-cache build-base perl curl
+RUN --mount=type=cache,id=wolfi-apk-${TARGETARCH},target=/var/cache/apk,sharing=locked \
+    for i in 1 2 3; do \
+      apk add --cache-dir /var/cache/apk --update-cache build-base perl curl && break; \
+      [ "$i" = 3 ] && { echo "apk add failed after 3 retries" >&2; exit 1; }; \
+      sleep 5; \
+    done
 WORKDIR /build
 RUN curl -fsSL -o openssl.tar.gz "https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz" && \
     echo "${OPENSSL_SHA256}  openssl.tar.gz" | sha256sum -c - && \
@@ -29,11 +39,16 @@ RUN curl -fsSL -o openssl.tar.gz "https://github.com/openssl/openssl/releases/do
     install -m 0755 libssl.so.3 libcrypto.so.3 /runtime/usr/lib/ && \
     ln -s /etc/ssl/cert.pem /etc/ssl/certs /runtime/opt/prisma-openssl/ssl/
 
-FROM $LITELLM_BUILD_IMAGE AS pgbouncer-builder
+FROM build-base AS pgbouncer-builder
 ARG PGBOUNCER_VERSION
 ARG PGBOUNCER_SHA256
 USER root
-RUN apk add --no-cache build-base pkgconf libevent-dev openssl-dev curl
+RUN --mount=type=cache,id=wolfi-apk-${TARGETARCH},target=/var/cache/apk,sharing=locked \
+    for i in 1 2 3; do \
+      apk add --cache-dir /var/cache/apk --update-cache build-base pkgconf libevent-dev openssl-dev curl && break; \
+      [ "$i" = 3 ] && { echo "apk add failed after 3 retries" >&2; exit 1; }; \
+      sleep 5; \
+    done
 WORKDIR /build
 RUN curl -fsSL -o pgbouncer.tar.gz "https://www.pgbouncer.org/downloads/files/${PGBOUNCER_VERSION}/pgbouncer-${PGBOUNCER_VERSION}.tar.gz" && \
     echo "${PGBOUNCER_SHA256}  pgbouncer.tar.gz" | sha256sum -c - && \
@@ -54,7 +69,12 @@ ENV NEXT_TELEMETRY_DISABLED=1 \
 WORKDIR /ui
 
 COPY litellm/ui/litellm-dashboard/package.json litellm/ui/litellm-dashboard/package-lock.json ./
-RUN --mount=type=cache,target=/root/.npm npm ci --prefer-offline
+RUN --mount=type=cache,target=/root/.npm \
+    for i in 1 2 3; do \
+      npm ci --prefer-offline && break; \
+      [ "$i" = 3 ] && { echo "npm ci failed after 3 retries" >&2; exit 1; }; \
+      sleep 5; \
+    done
 
 COPY litellm/ui/litellm-dashboard/ ./
 RUN --mount=type=bind,source=litellm/enterprise,target=/enterprise \
@@ -64,7 +84,7 @@ RUN --mount=type=bind,source=litellm/enterprise,target=/enterprise \
 RUN npm run build
 
 # Builder stage
-FROM $LITELLM_BUILD_IMAGE AS builder
+FROM build-base AS builder
 
 WORKDIR /app
 USER root
@@ -72,7 +92,9 @@ USER root
 COPY --from=uvbin /uv /usr/local/bin/uv
 COPY --from=uvbin /uvx /usr/local/bin/uvx
 
-RUN apk add --no-cache \
+RUN --mount=type=cache,id=wolfi-apk-${TARGETARCH},target=/var/cache/apk,sharing=locked \
+    for i in 1 2 3; do \
+    apk add --cache-dir /var/cache/apk --update-cache \
     bash \
     gcc \
     python-3.13 \
@@ -83,13 +105,17 @@ RUN apk add --no-cache \
     openssl-dev \
     nodejs \
     npm \
-    libsndfile
+    libsndfile && break; \
+    [ "$i" = 3 ] && { echo "apk add failed after 3 retries" >&2; exit 1; }; \
+    sleep 5; \
+    done
 
 ENV UV_PROJECT_ENVIRONMENT=/app/.venv \
     CARGO_NET_RETRY=5 \
     CARGO_HTTP_MULTIPLEXING=false \
     SQLX_OFFLINE=true \
     UV_LINK_MODE=copy \
+    UV_HTTP_TIMEOUT=120 \
     UV_PYTHON_DOWNLOADS=0 \
     PATH="/app/.venv/bin:${PATH}"
 
@@ -100,7 +126,8 @@ COPY litellm/proxy-extras/pyproject.toml litellm/proxy-extras/
 COPY litellm/packaging/litellm-proxy/pyproject.toml litellm/packaging/litellm-proxy/
 
 # Install third-party dependencies (cached unless pyproject.toml/uv.lock change)
-RUN uv sync --frozen --no-install-project --no-install-workspace --no-default-groups --no-editable \
+RUN --mount=type=cache,id=uv-${TARGETARCH},target=/root/.cache/uv \
+    uv sync --frozen --no-install-project --no-install-workspace --no-default-groups --no-editable \
     --extra proxy \
     --extra proxy-runtime \
     --group admin-mcp \
@@ -121,8 +148,10 @@ COPY --from=ui-builder /ui/out/. litellm/proxy/_experimental/out/
 
 # Install project and workspace packages (fast - deps already cached)
 ARG MATURIN_PEP517_ARGS=""
-RUN uv build --package litellm-proxy --wheel --out-dir /wheels
-RUN uv sync --frozen --no-install-package litellm-proxy --no-default-groups --no-editable \
+RUN --mount=type=cache,id=uv-${TARGETARCH},target=/root/.cache/uv \
+    uv build --package litellm-proxy --wheel --out-dir /wheels
+RUN --mount=type=cache,id=uv-${TARGETARCH},target=/root/.cache/uv \
+    uv sync --frozen --no-install-package litellm-proxy --no-default-groups --no-editable \
     --extra proxy \
     --extra proxy-runtime \
     --group admin-mcp \
@@ -147,31 +176,41 @@ RUN mkdir -p /var/lib/litellm/ui /var/lib/litellm/assets && \
     cp litellm/proxy/logo.png /var/lib/litellm/assets/logo.png && \
     touch /var/lib/litellm/ui/.litellm_ui_ready
 
-FROM $LITELLM_BUILD_IMAGE AS liteadmin-builder
+FROM build-base AS liteadmin-builder
 COPY --from=uvbin /uv /usr/local/bin/uv
-RUN apk add --no-cache python-3.13
+RUN --mount=type=cache,id=wolfi-apk-${TARGETARCH},target=/var/cache/apk,sharing=locked \
+    for i in 1 2 3; do \
+      apk add --cache-dir /var/cache/apk --update-cache python-3.13 && break; \
+      [ "$i" = 3 ] && { echo "apk add failed after 3 retries" >&2; exit 1; }; \
+      sleep 5; \
+    done
 ADD --checksum=sha256:4fb1847e28e2be30ba76dac94f02c4903291326516a0f4ba772f6ffb8b25d05c \
     https://github.com/BerriAI/litellm-admin-agent/archive/5661c805ce479a0cf11b842ea133cf8d22cd7e34.tar.gz /tmp/liteadmin.tar.gz
-RUN mkdir /tmp/liteadmin && tar xzf /tmp/liteadmin.tar.gz --strip-components=1 -C /tmp/liteadmin && \
+ENV UV_HTTP_TIMEOUT=120 \
+    UV_LINK_MODE=copy
+RUN --mount=type=cache,id=uv-${TARGETARCH},target=/root/.cache/uv \
+    mkdir /tmp/liteadmin && tar xzf /tmp/liteadmin.tar.gz --strip-components=1 -C /tmp/liteadmin && \
     uv venv /opt/liteadmin --python python3.13 && \
     uv pip install --python /opt/liteadmin/bin/python --require-hashes -r /tmp/liteadmin/requirements.txt && \
     uv pip install --python /opt/liteadmin/bin/python --no-deps /tmp/liteadmin
 
 # Runtime stage
 FROM $LITELLM_RUNTIME_IMAGE AS runtime
+ARG TARGETARCH
 ARG LITELLM_RELEASE_TAG=""
 ENV LITELLM_RELEASE_TAG=${LITELLM_RELEASE_TAG}
 
 USER root
 
 # The base image only configures Chainguard's authenticated apk repo, which
-# requires an enterprise subscription. Add the public Wolfi repo so `apk add`
+# requires an enterprise subscription. Use the public Wolfi repo so `apk add`
 # also works for anyone installing extra packages into a running container.
 # https://github.com/BerriAI/litellm/issues/33518
-RUN echo "https://packages.wolfi.dev/os" >> /etc/apk/repositories
+RUN echo "https://packages.wolfi.dev/os" > /etc/apk/repositories
 
-RUN for i in 1 2 3; do \
-      apk add --no-cache bash openssl-4.0 '!libssl3' '!libcrypto3' tzdata nodejs python-3.13 libsndfile libatomic libevent nginx && break; \
+RUN --mount=type=cache,id=wolfi-apk-${TARGETARCH},target=/var/cache/apk,sharing=locked \
+    for i in 1 2 3; do \
+      apk add --cache-dir /var/cache/apk --update-cache bash openssl-4.0 '!libssl3' '!libcrypto3' tzdata nodejs python-3.13 libsndfile libatomic libevent nginx && break; \
       [ "$i" = 3 ] && { echo "apk add failed after 3 retries" >&2; exit 1; }; \
       sleep 5; \
     done
