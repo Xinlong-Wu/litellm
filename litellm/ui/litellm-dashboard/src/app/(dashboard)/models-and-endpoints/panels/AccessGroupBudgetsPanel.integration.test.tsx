@@ -177,6 +177,15 @@ describe("AccessGroupBudgetsPanel", () => {
     expect(await screen.findByTestId("access-group-action-set-budget")).toHaveAttribute("aria-disabled", "true");
   });
 
+  it("disables budget changes for a group defined only in configuration", async () => {
+    GET.mockResolvedValue({ data: { access_groups: [{ ...BUDGETED_GROUP, budget_writable: false }] } });
+    renderPanel();
+    await openActions("premium");
+
+    expect(await screen.findByTestId("access-group-action-set-budget")).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByTestId("access-group-action-clear-budget")).toHaveAttribute("aria-disabled", "true");
+  });
+
   it("clears a budget only after the confirmation is accepted", async () => {
     renderPanel();
     await openActions("premium");
