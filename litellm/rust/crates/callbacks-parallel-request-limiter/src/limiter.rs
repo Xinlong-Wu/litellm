@@ -33,7 +33,8 @@ use crate::{
 
 pub const NAME: &str = "parallel_request_limiter_v3";
 
-const PER_MODEL_KEYS: [&str; 11] = [
+const PER_MODEL_KEYS: [&str; 12] = [
+    "model_access_group",
     "model_per_key",
     "model_per_team",
     "model_per_end_user",
@@ -737,6 +738,22 @@ impl ParallelRequestLimiter {
                             .as_ref()
                             .is_some_and(|limits| limits.tokens_per_unit.is_some())
                 })
+                .map(|descriptor| descriptor.value.clone())
+                .collect();
+            stash.tpm_limited_model_access_groups = descriptors
+                .iter()
+                .filter(|descriptor| {
+                    descriptor.key == "model_access_group"
+                        && descriptor
+                            .rate_limit
+                            .as_ref()
+                            .is_some_and(|limits| limits.tokens_per_unit.is_some())
+                })
+                .map(|descriptor| descriptor.value.clone())
+                .collect();
+            stash.admitted_model_access_groups = descriptors
+                .iter()
+                .filter(|descriptor| descriptor.key == "model_access_group")
                 .map(|descriptor| descriptor.value.clone())
                 .collect();
         }
@@ -1527,6 +1544,8 @@ impl ParallelRequestLimiter {
             let mut stash = turn.stash();
             stash.owned = true;
             stash.tpm_limited_tags = connection.stash().tpm_limited_tags.clone();
+            stash.tpm_limited_model_access_groups =
+                connection.stash().tpm_limited_model_access_groups.clone();
         }
         self.settle_success(
             &turn,
@@ -1724,6 +1743,12 @@ impl ParallelRequestLimiter {
             reconcile.map(|model| model.group.as_str()),
             &groups,
             &stash.tpm_limited_tags,
+        );
+        targets.extend(
+            stash
+                .tpm_limited_model_access_groups
+                .iter()
+                .map(|name| ("model_access_group".to_owned(), name.clone())),
         );
         for scope in &stash.reserved_scopes {
             if (scope.0 == "agent" || scope.0 == "agent_session") && !targets.contains(scope) {
@@ -2141,15 +2166,56 @@ impl ParallelRequestLimiter {
             policy: policy.into(),
             request,
         };
-        let allowed = descriptors.is_empty()
-            || !self
-                .engine
-                .should_rate_limit(&descriptors, false, false, None, false, ctx)
-                .await
-                .map_err(|Unverifiable| Box::new(refusal::unverifiable()))?
-                .is_over();
+        let admitted_groups = state
+            .map(|state| state.stash().admitted_model_access_groups.clone())
+            .unwrap_or_default();
+        let pending: Vec<_> = descriptors
+            .iter()
+            .filter(|descriptor| {
+                descriptor.key != "model_access_group"
+                    || !admitted_groups.contains(&descriptor.value)
+            })
+            .cloned()
+            .collect();
+        let allowed = pending.is_empty()
+            || !if pending
+                .iter()
+                .any(|descriptor| descriptor.key == "model_access_group")
+            {
+                let increments: Vec<_> = pending
+                    .iter()
+                    .map(|descriptor| (1, i64::from(descriptor.key != "model_access_group")))
+                    .collect();
+                self.engine
+                    .atomic_check_and_increment(&pending, &increments, ctx)
+                    .await
+            } else {
+                self.engine
+                    .should_rate_limit(&pending, false, false, None, false, ctx)
+                    .await
+            }
+            .map_err(|Unverifiable| Box::new(refusal::unverifiable()))?
+            .is_over();
         if allowed && let Some(state) = state {
-            state.stash().fallback_models.insert(model.to_owned());
+            let mut stash = state.stash();
+            stash.fallback_models.insert(model.to_owned());
+            stash.admitted_model_access_groups.extend(
+                descriptors
+                    .iter()
+                    .filter(|descriptor| descriptor.key == "model_access_group")
+                    .map(|descriptor| descriptor.value.clone()),
+            );
+            stash.tpm_limited_model_access_groups = descriptors
+                .iter()
+                .filter(|descriptor| {
+                    descriptor.key == "model_access_group"
+                        && descriptor
+                            .rate_limit
+                            .as_ref()
+                            .is_some_and(|limits| limits.tokens_per_unit.is_some())
+                })
+                .map(|descriptor| descriptor.value.clone())
+                .collect();
         }
         Ok(allowed)
     }

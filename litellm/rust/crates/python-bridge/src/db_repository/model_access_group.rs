@@ -29,7 +29,7 @@ impl RustModelAccessGroupRepository {
         )
     }
 
-    /// `(access_group_name, spend, max_budget, has_budget_windows)` for each of `names` with a budget row.
+    /// `(access_group_name, spend, max_budget, has_budget_windows, rpm_limit, tpm_limit)` for each budgeted group.
     fn budgets<'py>(&self, py: Python<'py>, names: Vec<String>) -> PyResult<Bound<'py, PyAny>> {
         let repository = Arc::clone(&self.0);
         crate::execution::run_async_value(
@@ -44,6 +44,8 @@ impl RustModelAccessGroupRepository {
                             budget.spend,
                             budget.max_budget,
                             budget.has_budget_windows,
+                            budget.rpm_limit,
+                            budget.tpm_limit,
                         )
                     })
                     .collect::<Vec<_>>())

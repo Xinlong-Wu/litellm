@@ -86,6 +86,15 @@ pub struct DeploymentLimits {
     pub tpm: Option<i64>,
 }
 
+/// Shared per-minute ceilings for one group matched by proxy authorization.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct ModelAccessGroupRateLimit {
+    pub name: String,
+    pub rpm_limit: Option<i64>,
+    pub tpm_limit: Option<i64>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Lookups {
@@ -98,6 +107,7 @@ pub struct Lookups {
     pub model_has_failures: bool,
     pub ptu_ceiling: Option<Ceiling>,
     pub tag_limits: Vec<(Value, Value, Value)>,
+    pub model_access_group_limits: Vec<ModelAccessGroupRateLimit>,
     #[serde(skip)]
     pub managed_agent_policy: Option<AgentPolicy>,
     #[serde(skip)]
@@ -834,6 +844,23 @@ impl Request<'_> {
             .collect()
     }
 
+    fn model_access_groups(&self) -> Vec<Value> {
+        self.lookups
+            .model_access_group_limits
+            .iter()
+            .filter(|limit| limit.rpm_limit.is_some() || limit.tpm_limit.is_some())
+            .map(|limit| {
+                descriptor(
+                    "model_access_group",
+                    json!(limit.name),
+                    json!(limit.rpm_limit),
+                    json!(limit.tpm_limit),
+                    self.window_size,
+                )
+            })
+            .collect()
+    }
+
     fn auth_facts(&self) -> Result<AuthFacts, BuildError> {
         let mut facts: AuthFacts = serde_json::from_value(Value::Object(self.auth.clone()))
             .map_err(|error| BuildError::Auth(error.to_string()))?;
@@ -871,6 +898,7 @@ impl Request<'_> {
         descriptors.extend(auth.organization);
         descriptors.extend(self.organization_models()?);
         descriptors.extend(self.tags_from_database());
+        descriptors.extend(self.model_access_groups());
         Ok(Built {
             descriptors,
             cached_counting_scopes: self.cached_counting_scopes(),
@@ -880,7 +908,8 @@ impl Request<'_> {
 }
 
 /// The descriptor keys a router fallback target reserves: every limit scoped to one model.
-pub const FALLBACK_TARGET_KEYS: [&str; 19] = [
+pub const FALLBACK_TARGET_KEYS: [&str; 20] = [
+    "model_access_group",
     "model_per_key",
     "model_per_team",
     "model_per_end_user",
@@ -1109,6 +1138,7 @@ impl Request<'_> {
         }
         descriptors.extend(self.team_ptu().map(|(descriptor, _)| descriptor));
         descriptors.extend(self.agents()?);
+        descriptors.extend(self.model_access_groups());
         let descriptors = if self.lookups.candidates.len() == 1 {
             descriptors
         } else {

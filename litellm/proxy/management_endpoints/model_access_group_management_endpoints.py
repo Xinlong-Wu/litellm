@@ -163,6 +163,12 @@ class _BudgetRow(Protocol):
     def soft_budget(self) -> float | None: ...
 
     @property
+    def rpm_limit(self) -> int | None: ...
+
+    @property
+    def tpm_limit(self) -> int | None: ...
+
+    @property
     def budget_duration(self) -> str | None: ...
 
     @property
@@ -308,6 +314,8 @@ def _budget_or_none(row: _ModelAccessGroupBudgetRow | None) -> AccessGroupBudget
         budget_id=budget.budget_id,
         max_budget=budget.max_budget,
         soft_budget=budget.soft_budget,
+        rpm_limit=budget.rpm_limit,
+        tpm_limit=budget.tpm_limit,
         budget_duration=budget.budget_duration,
         budget_reset_at=budget.budget_reset_at,
     )
@@ -1378,6 +1386,8 @@ async def set_access_group_budget(
     - soft_budget: Optional[float] - Fires an alert when reached; requests still succeed
     - budget_duration: Optional[str] - Frequency of resetting the group's spend (e.g. '30d')
     - budget_id: Optional[str] - Link an existing budget instead of creating one
+    - rpm_limit: Optional[int] - Shared requests per minute. Null clears this limit, zero refuses requests
+    - tpm_limit: Optional[int] - Shared tokens per minute. Null clears this limit, zero refuses requests
 
     Returns:
     - AccessGroupBudgetResponse with the stored budget and current spend
@@ -1389,8 +1399,15 @@ async def set_access_group_budget(
     from litellm.proxy.proxy_server import litellm_proxy_admin_name
 
     prisma_client: Final = _prisma_client_or_500()
-    if not data.model_dump(exclude_none=True):
-        raise _http_error(400, "One of max_budget, soft_budget, budget_duration or budget_id is required")
+    cleared_rate_limits: Final = frozenset(
+        name
+        for name, value in (("rpm_limit", data.rpm_limit), ("tpm_limit", data.tpm_limit))
+        if name in data.model_fields_set and value is None
+    )
+    if not data.model_dump(exclude_none=True) and not cleared_rate_limits:
+        raise _http_error(
+            400, "One of max_budget, soft_budget, budget_duration, budget_id, rpm_limit or tpm_limit is required"
+        )
     validate_budget_duration(data.budget_duration)
     await _raise_404_if_model_access_group_missing(access_group=access_group, prisma_client=prisma_client)
 
@@ -1401,6 +1418,7 @@ async def set_access_group_budget(
         user_api_key_dict=user_api_key_dict,
         prisma_client=prisma_client,
         litellm_proxy_admin_name=litellm_proxy_admin_name,
+        cleared_budget_fields=cleared_rate_limits,
     )
     actor: Final = user_api_key_dict.user_id or litellm_proxy_admin_name
     upsert_data: Final[_ModelAccessGroupBudgetUpsert] = {

@@ -603,6 +603,8 @@ export interface paths {
          *     - soft_budget: Optional[float] - Fires an alert when reached; requests still succeed
          *     - budget_duration: Optional[str] - Frequency of resetting the group's spend (e.g. '30d')
          *     - budget_id: Optional[str] - Link an existing budget instead of creating one
+         *     - rpm_limit: Optional[int] - Shared requests per minute. Null clears this limit, zero refuses requests
+         *     - tpm_limit: Optional[int] - Shared tokens per minute. Null clears this limit, zero refuses requests
          *
          *     Returns:
          *     - AccessGroupBudgetResponse with the stored budget and current spend
@@ -27326,8 +27328,12 @@ export interface components {
             budget_reset_at?: string | null;
             /** Max Budget */
             max_budget?: number | null;
+            /** Rpm Limit */
+            rpm_limit?: number | null;
             /** Soft Budget */
             soft_budget?: number | null;
+            /** Tpm Limit */
+            tpm_limit?: number | null;
         };
         /** AccessGroupBudgetRequest */
         AccessGroupBudgetRequest: {
@@ -27337,8 +27343,12 @@ export interface components {
             budget_id?: string | null;
             /** Max Budget */
             max_budget?: number | null;
+            /** Rpm Limit */
+            rpm_limit?: number | null;
             /** Soft Budget */
             soft_budget?: number | null;
+            /** Tpm Limit */
+            tpm_limit?: number | null;
         };
         /** AccessGroupBudgetResponse */
         AccessGroupBudgetResponse: {

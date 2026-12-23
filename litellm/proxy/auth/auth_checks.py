@@ -2744,7 +2744,11 @@ def _model_access_group_budget(budget: ModelAccessGroupBudgetForAuth) -> ModelAc
 
         reject_budget_windows({"budget_limits": budget.has_budget_windows})
     return ModelAccessGroupBudget(
-        access_group_name=budget.access_group_name, spend=budget.spend, max_budget=budget.max_budget
+        access_group_name=budget.access_group_name,
+        spend=budget.spend,
+        max_budget=budget.max_budget,
+        rpm_limit=budget.rpm_limit,
+        tpm_limit=budget.tpm_limit,
     )
 
 

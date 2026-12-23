@@ -16,6 +16,8 @@ class ModelAccessGroupBudgetForAuth(NamedTuple):
     spend: float
     max_budget: float | None
     has_budget_windows: bool
+    rpm_limit: int | None = None
+    tpm_limit: int | None = None
 
 
 class ModelAccessGroupBudgetRepository(PrismaTableRepository["prisma_models.LiteLLM_ModelAccessGroupBudgetTable"]):

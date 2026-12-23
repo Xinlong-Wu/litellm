@@ -116,6 +116,50 @@ describe("AccessGroupBudgetsPanel", () => {
     expect(await screen.findByLabelText(/Max Budget/)).toHaveValue(2.5);
   });
 
+  it("sends RPM and TPM without requiring an amount budget", async () => {
+    renderPanel();
+    await openActions("shared");
+    await userEvent.click(await screen.findByText("Set budget"));
+    fireEvent.change(await screen.findByLabelText(/Requests per minute/), { target: { value: "20" } });
+    fireEvent.change(screen.getByLabelText(/Tokens per minute/), { target: { value: "5000" } });
+    await userEvent.click(screen.getByRole("button", { name: "Save Budget" }));
+
+    await waitFor(() =>
+      expect(PUT).toHaveBeenCalledWith("/access_group/{access_group}/budget", {
+        params: { path: { access_group: "shared" } },
+        body: { rpm_limit: 20, tpm_limit: 5000 },
+      }),
+    );
+  });
+
+  it("clears RPM while preserving the amount budget and TPM", async () => {
+    GET.mockResolvedValue({
+      data: {
+        access_groups: [
+          {
+            ...BUDGETED_GROUP,
+            budget: { ...BUDGETED_GROUP.budget, rpm_limit: 20, tpm_limit: 5000 },
+          },
+        ],
+      },
+    });
+    renderPanel();
+    expect(await screen.findByText("5,000")).toBeInTheDocument();
+    await openActions("premium");
+    await userEvent.click(await screen.findByText("Edit budget"));
+    expect(await screen.findByLabelText(/Requests per minute/)).toHaveValue(20);
+    expect(screen.getByLabelText(/Tokens per minute/)).toHaveValue(5000);
+    fireEvent.change(screen.getByLabelText(/Requests per minute/), { target: { value: "" } });
+    await userEvent.click(screen.getByRole("button", { name: "Save Budget" }));
+
+    await waitFor(() =>
+      expect(PUT).toHaveBeenCalledWith("/access_group/{access_group}/budget", {
+        params: { path: { access_group: "premium" } },
+        body: { max_budget: 2.5, budget_duration: "30d", rpm_limit: null, tpm_limit: 5000 },
+      }),
+    );
+  });
+
   it("keeps the stored reset period when Keep current is selected", async () => {
     GET.mockResolvedValue({
       data: {
@@ -152,7 +196,7 @@ describe("AccessGroupBudgetsPanel", () => {
     await userEvent.click(await screen.findByText("Set budget"));
     await userEvent.click(await screen.findByRole("button", { name: "Save Budget" }));
 
-    expect(await screen.findByText(/Set at least one of max budget/)).toBeInTheDocument();
+    expect(await screen.findByText(/Set a budget, reset window, RPM or TPM limit/)).toBeInTheDocument();
     expect(PUT).not.toHaveBeenCalled();
   });
 

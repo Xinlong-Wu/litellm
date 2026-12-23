@@ -46,6 +46,8 @@ pub struct Stash {
     pub fallback_models: BTreeSet<String>,
     pub reservation_released: bool,
     pub tpm_limited_tags: BTreeSet<String>,
+    pub tpm_limited_model_access_groups: BTreeSet<String>,
+    pub admitted_model_access_groups: BTreeSet<String>,
     pub ptu_ceiling: Option<Ceiling>,
     pub ptu_reserved_tokens: i64,
     pub ptu_windows: Vec<WindowIdentity>,

@@ -13,6 +13,7 @@ from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import partial
+from types import MappingProxyType
 from typing import Any, Final
 from unittest.mock import patch
 
@@ -47,6 +48,7 @@ from litellm.proxy.common_utils.proxy_rate_limit_error import ProxyRateLimitErro
 from litellm.proxy.common_utils.user_api_key_cache import UserApiKeyCache
 from litellm.proxy.hooks.parallel_request_limiter_v3 import (
     PARALLEL_REQUEST_SLOT_TTL_SECONDS,
+    ModelAccessGroupRateLimitResolver,
     RATE_LIMIT_UNVERIFIABLE_MESSAGE,
     ParallelSlotAcquisition,
     RateLimitDescriptor,
@@ -90,6 +92,7 @@ from litellm.types.llms.openai import ResponseAPIUsage, ResponsesAPIResponse
 from litellm.types.mcp import MCPPreCallRequestObject, MCPTransport
 from litellm.types.mcp_server.mcp_server_manager import MCPServer
 from litellm.types.proxy.auth.customer_hierarchy import CustomerHierarchyAuth, CustomerScopeAuth
+from litellm.types.proxy.model_access_group_budget import ModelAccessGroupBudget
 from litellm.types.secret_managers.main import KeyManagementSettings, KeyManagementSystem
 from litellm.types.utils import (
     CallTypes,
@@ -2775,7 +2778,9 @@ async def test_post_call_failure_hook_settles_reservation_at_a_billed_image_refu
     ("first_hop_error", "first_hop_usage", "first_hop_tokens"),
     [
         (
-            litellm.InternalServerError(message="upstream outage", llm_provider="gemini", model="gemini-3.1-flash-image"),
+            litellm.InternalServerError(
+                message="upstream outage", llm_provider="gemini", model="gemini-3.1-flash-image"
+            ),
             None,
             0,
         ),
@@ -4388,7 +4393,11 @@ async def test_failed_mcp_tool_calls_keep_their_requests_parallel_slot_and_reser
     for tool_call_id in ("call_1", "call_2"):
         if tools_reached_their_pre_calls:
             await pre_call(
-                {"model": "MCP: add", "messages": [{"role": "user", "content": "Tool: add"}], "mcp_server_name": "math"},
+                {
+                    "model": "MCP: add",
+                    "messages": [{"role": "user", "content": "Tool: add"}],
+                    "mcp_server_name": "math",
+                },
                 CallTypes.call_mcp_tool.value,
             )
         with nested_tool_call_failure():
@@ -5257,6 +5266,177 @@ async def test_per_tag_untagged_request_governed_by_key_limit_v3(monkeypatch):
         await call({"tags": ["cell-99"]})
     assert exc_info.value.status_code == 429
     assert "tag_per_key" not in str(exc_info.value.detail)
+
+
+def _static_model_access_group_limits(
+    limits: Mapping[str, ModelAccessGroupBudget],
+) -> ModelAccessGroupRateLimitResolver:
+    async def resolve(names: Sequence[str]) -> Mapping[str, ModelAccessGroupBudget]:
+        return MappingProxyType({name: limits[name] for name in names if name in limits})
+
+    return resolve
+
+
+@pytest.mark.asyncio
+async def test_model_access_group_rpm_is_shared_across_keys_and_models_and_counts_each_group_once():
+    clock: Final = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    cache: Final = DualCache()
+    handler: Final = _PROXY_MaxParallelRequestsHandler(
+        internal_usage_cache=InternalUsageCache(cache),
+        time_provider=lambda: clock,
+        model_access_group_rate_limit_resolver=_static_model_access_group_limits(
+            {"shared": ModelAccessGroupBudget(access_group_name="shared", rpm_limit=2)}
+        ),
+    )
+
+    async def call(key: str, model: str, groups: list[str]) -> None:
+        request: Final = {"model": model, "metadata": {"client": "kept"}}
+        await handler.async_pre_call_hook(
+            user_api_key_dict=UserAPIKeyAuth(api_key=hash_token(key), matched_model_access_groups=groups),
+            cache=cache,
+            data=request,
+            call_type="",
+        )
+        assert request["metadata"] == {"client": "kept"}
+
+    await call("key-a", "group-model-a", ["shared", "shared"])
+    await call("key-b", "group-model-b", ["shared"])
+    with pytest.raises(HTTPException) as denied:
+        await call("key-c", "group-model-a", ["shared"])
+    assert denied.value.status_code == 429
+    assert "shared" in str(denied.value.detail)
+    await call("key-a", "group-model-a", [])
+    await call("key-b", "group-model-b", ["other"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reservation_enabled", (False, True))
+async def test_model_access_group_tpm_settles_actual_tokens_and_blocks_the_next_key(reservation_enabled: bool):
+    clock: Final = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    cache: Final = DualCache()
+    handler: Final = _PROXY_MaxParallelRequestsHandler(
+        internal_usage_cache=InternalUsageCache(cache),
+        time_provider=lambda: clock,
+        model_access_group_rate_limit_resolver=_static_model_access_group_limits(
+            {"shared": ModelAccessGroupBudget(access_group_name="shared", tpm_limit=1000)}
+        ),
+    )
+    handler.tpm_reservation_enabled = reservation_enabled
+    auth: Final = UserAPIKeyAuth(api_key=hash_token("key-a"), matched_model_access_groups=["shared"])
+    request: Final[dict[str, object]] = {
+        "model": "group-model-a",
+        "messages": [{"role": "user", "content": "test"}],
+        "max_tokens": 1,
+    }
+    await handler.async_pre_call_hook(user_api_key_dict=auth, cache=cache, data=request, call_type="acompletion")
+    await handler.async_log_success_event(
+        kwargs={
+            "model": "group-model-a",
+            "litellm_call_id": request["litellm_call_id"],
+            "standard_logging_object": {"metadata": {"user_api_key_hash": auth.api_key}},
+        },
+        response_obj=ModelResponse(usage=Usage(prompt_tokens=600, completion_tokens=600, total_tokens=1200)),
+        start_time=clock,
+        end_time=clock,
+    )
+    assert _local(handler, _counter("model_access_group", "shared")) == 1200
+    with pytest.raises(HTTPException) as denied:
+        await handler.async_pre_call_hook(
+            user_api_key_dict=UserAPIKeyAuth(api_key=hash_token("key-b"), matched_model_access_groups=["shared"]),
+            cache=cache,
+            data={"model": "group-model-b", "max_tokens": 1},
+            call_type="acompletion",
+        )
+    assert denied.value.status_code == 429
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ("rpm_limit", "tpm_limit"))
+async def test_model_access_group_zero_rate_limit_refuses_the_first_request(field: str):
+    clock: Final = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    cache: Final = DualCache()
+    handler: Final = _PROXY_MaxParallelRequestsHandler(
+        internal_usage_cache=InternalUsageCache(cache),
+        time_provider=lambda: clock,
+        model_access_group_rate_limit_resolver=_static_model_access_group_limits(
+            {"closed": ModelAccessGroupBudget.model_validate({"access_group_name": "closed", field: 0})}
+        ),
+    )
+    with pytest.raises(HTTPException) as denied:
+        await handler.async_pre_call_hook(
+            user_api_key_dict=UserAPIKeyAuth(api_key=hash_token("key-a"), matched_model_access_groups=["closed"]),
+            cache=cache,
+            data={"model": "group-model-a"},
+            call_type="",
+        )
+    assert denied.value.status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_fallbacks_share_a_group_rpm_admission_but_refuse_a_different_exhausted_group():
+    clock: Final = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    cache: Final = DualCache()
+    handler: Final = _PROXY_MaxParallelRequestsHandler(
+        internal_usage_cache=InternalUsageCache(cache),
+        time_provider=lambda: clock,
+        model_access_group_rate_limit_resolver=_static_model_access_group_limits(
+            {
+                "shared": ModelAccessGroupBudget(access_group_name="shared", rpm_limit=1),
+                "closed": ModelAccessGroupBudget(access_group_name="closed", rpm_limit=0),
+            }
+        ),
+    )
+    auth: Final = UserAPIKeyAuth(api_key=hash_token("key-a"), matched_model_access_groups=["shared"])
+    await handler.async_pre_call_hook(
+        user_api_key_dict=auth,
+        cache=cache,
+        data={"model": "group-model-a"},
+        call_type="",
+    )
+    assert await fallback_target_allowed(handler, auth, "group-model-b", {})
+    assert _local(handler, _counter("model_access_group", "shared", "requests")) == 1
+    denied_auth: Final = auth.model_copy(update={"matched_model_access_groups": ["closed"]})
+    assert not await fallback_target_allowed(handler, denied_auth, "group-model-c", {})
+
+
+@pytest.mark.asyncio
+async def test_fallback_charges_the_served_groups_tokens_and_refunds_the_unused_groups_reservation():
+    clock: Final = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    cache: Final = DualCache()
+    handler: Final = _PROXY_MaxParallelRequestsHandler(
+        internal_usage_cache=InternalUsageCache(cache),
+        time_provider=lambda: clock,
+        model_access_group_rate_limit_resolver=_static_model_access_group_limits(
+            {
+                "source": ModelAccessGroupBudget(access_group_name="source", tpm_limit=1000),
+                "target": ModelAccessGroupBudget(access_group_name="target", tpm_limit=1000),
+            }
+        ),
+    )
+    handler.tpm_reservation_enabled = True
+    auth: Final = UserAPIKeyAuth(api_key=hash_token("key-a"), matched_model_access_groups=["source"])
+    request: Final[dict[str, object]] = {
+        "model": "group-model-a",
+        "messages": [{"role": "user", "content": "test"}],
+        "max_tokens": 1,
+    }
+    await handler.async_pre_call_hook(user_api_key_dict=auth, cache=cache, data=request, call_type="acompletion")
+    assert (_local(handler, _counter("model_access_group", "source")) or 0) > 0
+    fallback_auth: Final = auth.model_copy(update={"matched_model_access_groups": ["target"]})
+    assert await fallback_target_allowed(handler, fallback_auth, "group-model-b", {})
+    await handler.async_log_success_event(
+        kwargs={
+            "model": "group-model-b",
+            "litellm_call_id": request["litellm_call_id"],
+            "litellm_params": {"metadata": {"model_group": "group-model-b"}},
+            "standard_logging_object": {"metadata": {"user_api_key_hash": auth.api_key}},
+        },
+        response_obj=ModelResponse(usage=Usage(prompt_tokens=10, completion_tokens=10, total_tokens=20)),
+        start_time=clock,
+        end_time=clock,
+    )
+    assert _local(handler, _counter("model_access_group", "source")) == 0
+    assert _local(handler, _counter("model_access_group", "target")) == 20
 
 
 def _static_tag_limits(limits: dict[str, TagRateLimit]):

@@ -227,6 +227,8 @@ class GroupBudget:
     spend: float = 0.0
     max_budget: float | None = None
     has_budget_windows: bool = False
+    rpm_limit: int | None = None
+    tpm_limit: int | None = None
 
 
 @dataclass
@@ -240,12 +242,14 @@ class FakeModelAccessGroupStore:
             raise self.error
         return list(self.groups)[:limit]
 
-    async def budgets(self, names: Sequence[str]) -> list[tuple[str, float, float | None, bool]]:
+    async def budgets(
+        self, names: Sequence[str]
+    ) -> list[tuple[str, float, float | None, bool, int | None, int | None]]:
         self.budget_lookups.append(tuple(names))
         if self.error is not None:
             raise self.error
         return [
-            (name, group.spend, group.max_budget, group.has_budget_windows)
+            (name, group.spend, group.max_budget, group.has_budget_windows, group.rpm_limit, group.tpm_limit)
             for name, group in self.groups.items()
             if name in names
         ]

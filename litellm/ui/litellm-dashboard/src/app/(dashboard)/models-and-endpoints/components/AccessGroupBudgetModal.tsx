@@ -27,16 +27,20 @@ const labelWithHint = (label: React.ReactNode, hint: string): React.ReactNode =>
   </>
 );
 
-const budgetSchema = z
-  .object({
-    max_budget: z.string().optional(),
-    soft_budget: z.string().optional(),
-    budget_duration: z.string().optional(),
-  })
-  .refine(hasAnyBudgetValue, {
-    error: () => i18n.t("modelsAndEndpoints.accessGroupBudgetModal.validation.atLeastOne"),
-    path: ["max_budget"],
+const rateLimitSchema = z
+  .string()
+  .refine((value) => value === "" || (/^\d+$/.test(value) && Number.isSafeInteger(Number(value))), {
+    error: () => i18n.t("modelsAndEndpoints.accessGroupBudgetModal.validation.rateLimit"),
   });
+
+const budgetFields = {
+  max_budget: z.string().optional(),
+  soft_budget: z.string().optional(),
+  budget_duration: z.string().optional(),
+  rpm_limit: rateLimitSchema.optional(),
+  tpm_limit: rateLimitSchema.optional(),
+};
+const budgetSchema = z.object(budgetFields);
 
 interface AccessGroupBudgetModalProps {
   accessGroup: ModelAccessGroup | null;
@@ -53,7 +57,11 @@ const AccessGroupBudgetModal: React.FC<AccessGroupBudgetModalProps> = ({
 }) => {
   const { t } = useTranslation();
   const budget = accessGroup?.budget ?? null;
-  const form = useZodForm(budgetSchema, { values: accessGroupBudgetFormValues(budget) });
+  const schema = budgetSchema.refine((values) => hasAnyBudgetValue(values, budget), {
+    error: () => i18n.t("modelsAndEndpoints.accessGroupBudgetModal.validation.atLeastOne"),
+    path: ["max_budget"],
+  });
+  const form = useZodForm(schema, { values: accessGroupBudgetFormValues(budget) });
 
   return (
     <Dialog open={accessGroup !== null} onOpenChange={(open) => !open && onCancel()}>
@@ -74,7 +82,7 @@ const AccessGroupBudgetModal: React.FC<AccessGroupBudgetModalProps> = ({
             components={{ allProxyModels: <code>all-proxy-models</code> }}
           />
         </p>
-        <form onSubmit={form.handleSubmit((values) => onSubmit(buildAccessGroupBudgetBody(values)))} noValidate>
+        <form onSubmit={form.handleSubmit((values) => onSubmit(buildAccessGroupBudgetBody(values, budget)))} noValidate>
           <TooltipProvider>
             <FieldGroup className="mt-4">
               <FormField
@@ -97,6 +105,28 @@ const AccessGroupBudgetModal: React.FC<AccessGroupBudgetModalProps> = ({
                 )}
               >
                 {({ ref, value, ...field }) => <NumericalInput {...field} value={value ?? ""} step={0.01} />}
+              </FormField>
+
+              <FormField
+                control={form.control}
+                name="rpm_limit"
+                label={labelWithHint(
+                  t("modelsAndEndpoints.accessGroupBudgetModal.rpmLimit.label"),
+                  t("modelsAndEndpoints.accessGroupBudgetModal.rpmLimit.hint"),
+                )}
+              >
+                {({ ref, value, ...field }) => <NumericalInput {...field} value={value ?? ""} step={1} />}
+              </FormField>
+
+              <FormField
+                control={form.control}
+                name="tpm_limit"
+                label={labelWithHint(
+                  t("modelsAndEndpoints.accessGroupBudgetModal.tpmLimit.label"),
+                  t("modelsAndEndpoints.accessGroupBudgetModal.tpmLimit.hint"),
+                )}
+              >
+                {({ ref, value, ...field }) => <NumericalInput {...field} value={value ?? ""} step={1} />}
               </FormField>
 
               <FormField
