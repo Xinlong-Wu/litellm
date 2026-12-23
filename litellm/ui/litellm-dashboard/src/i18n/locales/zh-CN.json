@@ -19938,9 +19938,10 @@
     },
     "accessGroupBudgetModal": {
       "validation": {
-        "atLeastOne": "请至少设置预算上限、预算预警阈值或重置周期中的一项"
+        "atLeastOne": "请至少设置预算、重置周期、RPM 或 TPM 中的一项",
+        "rateLimit": "请输入非负整数"
       },
-      "title": "{{action}}“{{accessGroup}}”的预算",
+      "title": "{{action}}“{{accessGroup}}”的预算和限流",
       "edit": "编辑",
       "set": "设置",
       "description": "按名称授予此访问组的所有密钥共用这一份预算。通过通配符或 <allProxyModels/> 访问该组模型的密钥不计入此预算。",
@@ -19952,17 +19953,26 @@
         "label": "预算预警阈值（USD）",
         "hint": "访问组费用达到此值时发送告警，请求仍可继续"
       },
+      "rpmLimit": {
+        "label": "每分钟请求数（RPM）",
+        "hint": "通过此组授权的所有密钥和模型共享的请求限额。留空表示不限，0 表示拒绝请求"
+      },
+      "tpmLimit": {
+        "label": "每分钟 Token 数（TPM）",
+        "hint": "通过此组授权的所有密钥和模型共享的 Token 限额。留空表示不限，0 表示拒绝请求"
+      },
       "resetBudget": {
         "label": "重置预算",
         "hint": "访问组费用的重置周期。留空表示预算永不重置",
         "keepCurrent": "保持当前"
       },
-      "blankFieldNote": "留空的字段保留现有值。要移除预算，请使用“清除预算”。",
+      "blankFieldNote": "预算字段留空会保留现有值。清空 RPM 或 TPM 会取消对应限流。“清除预算”会同时移除金额预算和限流。",
       "cancel": "取消",
       "saving": "正在保存…",
       "save": "保存预算"
     },
     "accessGroupBudgetColumns": {
+      "unlimited": "不限",
       "blocked": {
         "notAdmin": "仅代理管理员可修改访问组预算",
         "configOnly": "只有包含数据库中部署的访问组才能更改预算",
@@ -19980,6 +19990,8 @@
         "models": "模型",
         "deployments": "部署",
         "sharedSpend": "共享用量费用",
+        "rpmLimit": "RPM",
+        "tpmLimit": "TPM",
         "resets": "重置时间",
         "actions": "操作"
       }
@@ -19993,7 +20005,7 @@
         "saved": "已保存“{{accessGroup}}”的预算",
         "cleared": "已清除“{{accessGroup}}”的预算"
       },
-      "description": "模型访问组可设置共享预算，所有按组名授权的密钥共同使用该预算。通过通配符或 all-proxy-models 访问组内模型的密钥不会计入此预算。",
+      "description": "模型访问组可设置共享金额预算以及 RPM/TPM 限流，所有按组名授权的密钥和模型共同使用。直接模型授权、通配符或 all-proxy-models 不计入这些组限额。",
       "loading": "正在加载模型访问组…",
       "clearModal": {
         "title": "清除预算",

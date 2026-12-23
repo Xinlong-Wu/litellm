@@ -5,6 +5,8 @@ export interface AccessGroupBudgetFormValues {
   max_budget?: string;
   soft_budget?: string;
   budget_duration?: string;
+  rpm_limit?: string;
+  tpm_limit?: string;
 }
 
 export const accessGroupBudgetFormValues = (
@@ -13,17 +15,32 @@ export const accessGroupBudgetFormValues = (
   max_budget: budget?.max_budget != null ? String(budget.max_budget) : "",
   soft_budget: budget?.soft_budget != null ? String(budget.soft_budget) : "",
   budget_duration: budget?.budget_duration ?? "",
+  rpm_limit: budget?.rpm_limit != null ? String(budget.rpm_limit) : "",
+  tpm_limit: budget?.tpm_limit != null ? String(budget.tpm_limit) : "",
 });
 
-/**
- * Blank fields are left out rather than sent as null: the proxy drops nulls when merging a
- * budget update, so sending one would look like a clear and silently change nothing.
- */
-export const buildAccessGroupBudgetBody = (values: AccessGroupBudgetFormValues): SetModelAccessGroupBudgetParams => ({
-  ...(values.max_budget ? { max_budget: Number(values.max_budget) } : {}),
-  ...(values.soft_budget ? { soft_budget: Number(values.soft_budget) } : {}),
-  ...(values.budget_duration ? { budget_duration: values.budget_duration } : {}),
-});
+const rateLimitValue = (value: string | undefined, previous: number | null | undefined): number | null | undefined => {
+  if (value) return Number(value);
+  if (value === "" && previous != null) return null;
+  return undefined;
+};
 
-export const hasAnyBudgetValue = (values: AccessGroupBudgetFormValues): boolean =>
-  Object.keys(buildAccessGroupBudgetBody(values)).length > 0;
+export const buildAccessGroupBudgetBody = (
+  values: AccessGroupBudgetFormValues,
+  previous?: ModelAccessGroupBudget | null,
+): SetModelAccessGroupBudgetParams => {
+  const rpmLimit = rateLimitValue(values.rpm_limit, previous?.rpm_limit);
+  const tpmLimit = rateLimitValue(values.tpm_limit, previous?.tpm_limit);
+  return {
+    ...(values.max_budget ? { max_budget: Number(values.max_budget) } : {}),
+    ...(values.soft_budget ? { soft_budget: Number(values.soft_budget) } : {}),
+    ...(values.budget_duration ? { budget_duration: values.budget_duration } : {}),
+    ...(rpmLimit !== undefined ? { rpm_limit: rpmLimit } : {}),
+    ...(tpmLimit !== undefined ? { tpm_limit: tpmLimit } : {}),
+  };
+};
+
+export const hasAnyBudgetValue = (
+  values: AccessGroupBudgetFormValues,
+  previous?: ModelAccessGroupBudget | null,
+): boolean => Object.keys(buildAccessGroupBudgetBody(values, previous)).length > 0;

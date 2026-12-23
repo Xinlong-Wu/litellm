@@ -178,6 +178,28 @@ export const getAccessGroupBudgetColumns = (
     ),
   },
   {
+    id: "rpm_limit",
+    accessorFn: (group) => group.budget?.rpm_limit,
+    meta: { title: t("modelsAndEndpoints.accessGroupBudgetColumns.columns.rpmLimit"), numeric: true },
+    header: ({ column }) => (
+      <DataTableSortHeader column={column} title={t("modelsAndEndpoints.accessGroupBudgetColumns.columns.rpmLimit")} />
+    ),
+    size: 120,
+    cell: ({ row }) =>
+      row.original.budget?.rpm_limit?.toLocaleString() ?? t("modelsAndEndpoints.accessGroupBudgetColumns.unlimited"),
+  },
+  {
+    id: "tpm_limit",
+    accessorFn: (group) => group.budget?.tpm_limit,
+    meta: { title: t("modelsAndEndpoints.accessGroupBudgetColumns.columns.tpmLimit"), numeric: true },
+    header: ({ column }) => (
+      <DataTableSortHeader column={column} title={t("modelsAndEndpoints.accessGroupBudgetColumns.columns.tpmLimit")} />
+    ),
+    size: 140,
+    cell: ({ row }) =>
+      row.original.budget?.tpm_limit?.toLocaleString() ?? t("modelsAndEndpoints.accessGroupBudgetColumns.unlimited"),
+  },
+  {
     id: "actions",
     meta: { className: "text-right", headerClassName: "text-right" },
     header: () => <span className="sr-only">{t("modelsAndEndpoints.accessGroupBudgetColumns.columns.actions")}</span>,

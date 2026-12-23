@@ -4,23 +4,26 @@ import { accessGroupBudgetFormValues, buildAccessGroupBudgetBody, hasAnyBudgetVa
 
 describe("accessGroupBudgetFormValues", () => {
   it("gives every field an empty string when the group has no budget", () => {
-    expect(accessGroupBudgetFormValues(null)).toEqual({
+    const expected = {
       max_budget: "",
       soft_budget: "",
       budget_duration: "",
-    });
+      rpm_limit: "",
+      tpm_limit: "",
+    };
+    expect(accessGroupBudgetFormValues(null)).toEqual(expected);
   });
 
   it("fills the form from a stored budget", () => {
-    expect(
-      accessGroupBudgetFormValues({
-        budget_id: "budget-1",
-        max_budget: 2.5,
-        soft_budget: 1,
-        budget_duration: "30d",
-        budget_reset_at: null,
-      }),
-    ).toEqual({ max_budget: "2.5", soft_budget: "1", budget_duration: "30d" });
+    const budget = {
+      budget_id: "budget-1",
+      max_budget: 2.5,
+      soft_budget: 1,
+      budget_duration: "30d",
+      budget_reset_at: null,
+    };
+    const expected = { max_budget: "2.5", soft_budget: "1", budget_duration: "30d", rpm_limit: "", tpm_limit: "" };
+    expect(accessGroupBudgetFormValues(budget)).toEqual(expected);
   });
 
   it("shows a zero max budget rather than treating it as unset", () => {
@@ -29,6 +32,20 @@ describe("accessGroupBudgetFormValues", () => {
 });
 
 describe("buildAccessGroupBudgetBody", () => {
+  it("sends rate limits without requiring an amount budget and preserves zero", () => {
+    expect(buildAccessGroupBudgetBody({ rpm_limit: "0", tpm_limit: "2000" })).toEqual({
+      rpm_limit: 0,
+      tpm_limit: 2000,
+    });
+  });
+
+  it("clears a stored rate limit without clearing a budget or an omitted rate field", () => {
+    const previous = { budget_id: "budget-1", max_budget: 25, rpm_limit: 10, tpm_limit: 2000 };
+    expect(buildAccessGroupBudgetBody({ rpm_limit: "" }, previous)).toEqual({ rpm_limit: null });
+    expect(buildAccessGroupBudgetBody({ max_budget: "30" }, previous)).toEqual({ max_budget: 30 });
+    expect(hasAnyBudgetValue({ rpm_limit: "" }, previous)).toBe(true);
+  });
+
   it("sends numbers, not the strings the inputs hold", () => {
     expect(buildAccessGroupBudgetBody({ max_budget: "2.5", soft_budget: "1", budget_duration: "30d" })).toEqual({
       max_budget: 2.5,

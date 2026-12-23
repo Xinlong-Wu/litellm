@@ -19939,9 +19939,10 @@
     },
     "accessGroupBudgetModal": {
       "validation": {
-        "atLeastOne": "Set at least one of max budget, soft budget or reset window"
+        "atLeastOne": "Set a budget, reset window, RPM or TPM limit",
+        "rateLimit": "Enter a non-negative whole number"
       },
-      "title": "{{action}} budget for \"{{accessGroup}}\"",
+      "title": "{{action}} budget and rate limits for \"{{accessGroup}}\"",
       "edit": "Edit",
       "set": "Set",
       "description": "Every key granted this access group by name draws from this one budget. A key that reaches the group's models through a wildcard or <allProxyModels/> is not charged against it.",
@@ -19953,17 +19954,26 @@
         "label": "Soft Budget (USD)",
         "hint": "Fires an alert when the group's spend reaches this. Requests keep succeeding"
       },
+      "rpmLimit": {
+        "label": "Requests per minute (RPM)",
+        "hint": "Shared across all keys and models authorized through this group. Empty means unlimited, zero blocks requests"
+      },
+      "tpmLimit": {
+        "label": "Tokens per minute (TPM)",
+        "hint": "Shared token limit across keys and models authorized through this group. Empty means unlimited, zero blocks requests"
+      },
       "resetBudget": {
         "label": "Reset Budget",
         "hint": "How often the group's spend resets. Leave empty for a budget that never resets",
         "keepCurrent": "Keep current"
       },
-      "blankFieldNote": "A field left blank keeps whatever the budget already has. Use Clear budget to remove the budget itself.",
+      "blankFieldNote": "Blank budget fields keep their current values. Clearing RPM or TPM removes that rate limit. Clear budget removes both the budget and rate limits.",
       "cancel": "Cancel",
       "saving": "Saving...",
       "save": "Save Budget"
     },
     "accessGroupBudgetColumns": {
+      "unlimited": "Unlimited",
       "blocked": {
         "notAdmin": "Only a proxy admin can change an access group budget",
         "configOnly": "Budgets can only be changed for groups with database-backed deployments",
@@ -19981,6 +19991,8 @@
         "models": "Models",
         "deployments": "Deployments",
         "sharedSpend": "Shared Spend",
+        "rpmLimit": "RPM",
+        "tpmLimit": "TPM",
         "resets": "Resets",
         "actions": "Actions"
       }
@@ -19994,7 +20006,7 @@
         "saved": "Budget saved for \"{{accessGroup}}\"",
         "cleared": "Budget cleared for \"{{accessGroup}}\""
       },
-      "description": "A model access group can carry one budget that every key granted the group by name draws from together. Keys that reach the group's models through a wildcard or all-proxy-models are not charged against it.",
+      "description": "A model access group can share a budget and RPM/TPM limits across every key granted the group by name. Direct model grants, wildcards and all-proxy-models do not count against these group limits.",
       "loading": "Loading model access groups…",
       "clearModal": {
         "title": "Clear Budget",

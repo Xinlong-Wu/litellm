@@ -110,6 +110,7 @@ from litellm.responses.litellm_completion_transformation.compaction_items import
 from litellm.types.mcp_server.mcp_server_manager import MCPServer
 from litellm.types.passthrough_endpoints.pass_through_endpoints import EndpointType
 from litellm.types.proxy.auth.customer_hierarchy import CustomerScopeAuth
+from litellm.types.proxy.model_access_group_budget import ModelAccessGroupBudget
 from litellm.types.utils import (
     CallTypes,
     Usage,
@@ -846,6 +847,23 @@ class TagRateLimitResolver(Protocol):
     def __call__(self, tag_names: Sequence[str], /) -> Awaitable[Mapping[str, TagRateLimit]]: ...
 
 
+class ModelAccessGroupRateLimitResolver(Protocol):
+    def __call__(self, names: Sequence[str], /) -> Awaitable[Mapping[str, ModelAccessGroupBudget]]: ...
+
+
+async def resolve_model_access_group_rate_limits_from_db(names: Sequence[str]) -> Mapping[str, ModelAccessGroupBudget]:
+    from litellm.proxy.auth.auth_checks import get_model_access_group_budgets_batch
+    from litellm.proxy.proxy_server import prisma_client, user_api_key_cache
+
+    if prisma_client is None or not names:
+        return MappingProxyType({})
+    return await get_model_access_group_budgets_batch(
+        access_group_names=names,
+        prisma_client=prisma_client,
+        user_api_key_cache=user_api_key_cache,
+    )
+
+
 async def resolve_tag_rate_limits_from_db(tag_names: Sequence[str]) -> Mapping[str, TagRateLimit]:
     from litellm.proxy.auth.auth_checks import get_tag_objects_batch
     from litellm.proxy.proxy_server import prisma_client, user_api_key_cache
@@ -1197,10 +1215,12 @@ class ParallelRequestLimiterHook(CustomLogger):
         fail_closed_resolver: Callable[[], bool] = _fail_closed_rate_limit_enforcement_from_general_settings,
         force_hash_tag_grouping_resolver: Callable[[], bool] = _force_redis_hash_tag_grouping_from_litellm_settings,
         rate_limit_store: RateLimitStore | None = None,
+        model_access_group_rate_limit_resolver: ModelAccessGroupRateLimitResolver = resolve_model_access_group_rate_limits_from_db,
     ):
         self.internal_usage_cache = internal_usage_cache
         self.time_provider = time_provider or datetime.now
         self.tag_rate_limit_resolver = tag_rate_limit_resolver
+        self.model_access_group_rate_limit_resolver = model_access_group_rate_limit_resolver
         self.model_group_resolver = model_group_resolver
         self.counted_models_resolver = counted_models_resolver
         self.media_model_resolver = media_model_resolver

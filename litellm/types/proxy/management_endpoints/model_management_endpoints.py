@@ -93,6 +93,8 @@ class AccessGroupBudget(LiteLLMBaseModel):
     budget_id: str
     max_budget: float | None = None
     soft_budget: float | None = None
+    rpm_limit: int | None = None
+    tpm_limit: int | None = None
     budget_duration: str | None = None
     budget_reset_at: datetime | None = None
 
@@ -102,9 +104,10 @@ class AccessGroupBudgetRequest(LiteLLMBaseModel):
     max_budget: float | None = Field(default=None, ge=0)
     soft_budget: float | None = Field(default=None, ge=0)
     budget_duration: str | None = None
+    rpm_limit: int | None = Field(default=None, ge=0, le=2**63 - 1, strict=True)
+    tpm_limit: int | None = Field(default=None, ge=0, le=2**63 - 1, strict=True)
 
-    # rejects tpm_limit/rpm_limit/max_parallel_requests: those are not enforced per access group
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
 
 class AccessGroupBudgetResponse(LiteLLMBaseModel):

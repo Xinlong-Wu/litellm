@@ -64,6 +64,7 @@ from litellm.proxy.hooks.rate_limiter_utils import (
 )
 from litellm.rust_bridge.execution import drive
 from litellm.types.integrations.custom_logger_v2 import Record
+from litellm.types.proxy.model_access_group_budget import ModelAccessGroupBudget
 from litellm.types.utils import MCP_GUARDRAIL_CALL_TYPES, CallTypes, Usage
 
 _IO_KEYS: Final = ITPM_DESCRIPTOR_KEYS | OTPM_DESCRIPTOR_KEYS
@@ -724,6 +725,10 @@ async def _lookups(
     tags: Final = tuple(dict.fromkeys(get_tags_from_request_body(data)))
     resolve_tags: Final = limiter.tag_rate_limit_resolver
     tag_limits: Final[Mapping[str, object]] = await resolve_tags(tags) if tags else MappingProxyType({})
+    matched_groups: Final = tuple(dict.fromkeys(auth.matched_model_access_groups or ())) if auth is not None else ()
+    group_limits: Final[Mapping[str, ModelAccessGroupBudget]] = (
+        await limiter.model_access_group_rate_limit_resolver(matched_groups) if matched_groups else MappingProxyType({})
+    )
     agent_ids: Final = tuple(
         dict.fromkeys(
             agent_id
@@ -757,6 +762,11 @@ async def _lookups(
             if (limit := tag_limits.get(tag)) is not None
         ],
         "registry_agents": [[agent_id, _agent_limits(registry_agent(agent_id))] for agent_id in agent_ids],
+        "model_access_group_limits": [
+            {"name": name, "rpm_limit": group_limit.rpm_limit, "tpm_limit": group_limit.tpm_limit}
+            for name in matched_groups
+            if (group_limit := group_limits.get(name)) is not None
+        ],
     }, ceiling
 
 

@@ -29,6 +29,8 @@ pub struct ModelAccessGroupBudget {
     pub access_group_name: String,
     pub spend: f64,
     pub max_budget: Option<f64>,
+    pub rpm_limit: Option<i64>,
+    pub tpm_limit: Option<i64>,
     /// The group's budget row sets concurrent budget windows, which only customer hierarchies support.
     pub has_budget_windows: bool,
 }
@@ -74,6 +76,8 @@ impl From<ModelAccessGroupBudgetRow> for ModelAccessGroupBudget {
             access_group_name: row.access_group_name,
             spend: row.spend,
             max_budget: row.max_budget,
+            rpm_limit: row.rpm_limit,
+            tpm_limit: row.tpm_limit,
             has_budget_windows: has_budget_row
                 && row.budget_limits.as_ref().is_some_and(sets_windows),
         }

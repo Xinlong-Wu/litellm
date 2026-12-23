@@ -8,7 +8,7 @@ unioned rather than ranked.
 """
 
 from types import SimpleNamespace
-from typing import NoReturn
+from typing import Final, NoReturn
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -28,6 +28,7 @@ from litellm.proxy.auth.auth_checks import (
     _model_access_group_max_budget_check,
     collect_matched_model_access_groups,
     common_checks,
+    get_model_access_group_budgets_batch,
     stamp_matched_model_access_groups,
 )
 from litellm.proxy.common_utils.reset_budget_job import _model_access_group_counter_key
@@ -37,6 +38,7 @@ from litellm.proxy.common_utils.user_api_key_cache import (
 )
 from litellm.proxy.utils import ProxyLogging
 from litellm.redis.stores.auth_cache import AuthObject
+from litellm.types.proxy.model_access_group_budget import ModelAccessGroupBudget
 from litellm.redis.stores.spend_counters import model_access_group_counter
 from tests.unit.proxy.rust_auth_stores import GroupBudget, RustAuthStores, install_rust_auth_stores
 
@@ -483,6 +485,28 @@ async def test_a_second_request_serves_the_budget_row_from_cache(rust_auth_store
     await _enforce(rust_auth_stores, ("tier-a",), _budget_row("tier-a", max_budget=10.0), cache=cache)
     await _enforce(rust_auth_stores, ("tier-a",), cache=cache)
 
+    assert rust_auth_stores.model_access_group.budget_lookups == [("tier-a",)]
+
+
+@pytest.mark.asyncio
+async def test_group_rate_limits_survive_the_auth_budget_cache(rust_auth_stores: RustAuthStores):
+    cache: Final = UserApiKeyCache()
+    rust_auth_stores.model_access_group.groups.update(
+        {"tier-a": GroupBudget(spend=1.0, max_budget=10.0, rpm_limit=7, tpm_limit=1234)}
+    )
+    loaded: Final = await get_model_access_group_budgets_batch(
+        access_group_names=("tier-a",), prisma_client=_ExplodingPrismaClient(), user_api_key_cache=cache
+    )
+    cached: Final = await get_model_access_group_budgets_batch(
+        access_group_names=("tier-a",), prisma_client=_ExplodingPrismaClient(), user_api_key_cache=cache
+    )
+    expected: Final = {
+        "tier-a": ModelAccessGroupBudget(
+            access_group_name="tier-a", spend=1.0, max_budget=10.0, rpm_limit=7, tpm_limit=1234
+        )
+    }
+    assert loaded == expected
+    assert cached == expected
     assert rust_auth_stores.model_access_group.budget_lookups == [("tier-a",)]
 
 
