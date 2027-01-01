@@ -1,0 +1,67 @@
+name: Check and Tag Downstream Release
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [litellm_internal_staging]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      upstream_tag:
+        required: true
+        type: string
+      downstream_sha:
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  checks:
+    name: Checks
+    if: >-
+      github.repository == 'Xinlong-Wu/litellm' &&
+      github.ref == 'refs/heads/litellm_internal_staging' &&
+      (inputs.downstream_sha != '' || github.event_name == 'workflow_dispatch' ||
+       (github.event.pull_request.merged == true &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        startsWith(github.event.pull_request.head.ref, 'upstream-release/')))
+    permissions:
+      contents: read
+    uses: ./.github/workflows/checks.yml
+    with:
+      ref: ${{ inputs.downstream_sha || github.event.pull_request.merge_commit_sha || github.sha }}
+
+  tag:
+    name: Tag checked downstream commit
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          ref: ${{ inputs.downstream_sha || github.event.pull_request.merge_commit_sha || github.sha }}
+      - name: Create immutable downstream tag
+        shell: bash
+        env:
+          EXPECTED_RELEASE: ${{ inputs.upstream_tag || github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+          release=$(python3 -I -c 'import tomllib; print("v" + tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          if [[ ! "$release" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Expected a stable downstream version (vX.Y.Z)"
+            exit 1
+          fi
+          if [[ -n "$EXPECTED_RELEASE" && "${EXPECTED_RELEASE#upstream-release/}" != "$release" ]]; then
+            echo "::error::Sync release and downstream version disagree"
+            exit 1
+          fi
+          sha=$(git rev-parse HEAD)
+          staging=$(git ls-remote --exit-code origin refs/heads/litellm_internal_staging | cut -f1)
+          if [[ "$sha" != "$staging" ]]; then
+            echo "::error::Staging moved since checks began; refusing to tag a different commit"
+            exit 1
+          fi
+          git push origin "$sha:refs/tags/${release}-downstream"
